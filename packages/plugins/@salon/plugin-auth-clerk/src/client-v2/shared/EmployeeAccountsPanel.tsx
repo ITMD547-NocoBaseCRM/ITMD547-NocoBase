@@ -104,6 +104,16 @@ export function EmployeeAccountsPanel({ api }: { api: ApiClientLike }) {
     if (ok) setInvite(null);
   };
 
+  // "Assigned Services": active services from the Services collection (names only, no prices).
+  const [serviceOptions, setServiceOptions] = useState<{ value: string; label: string }[]>([]);
+  useEffect(() => {
+    if (!adding) return;
+    api
+      .request({ url: 'services:list', method: 'get', params: { paginate: false, filter: { active: true }, fields: ['id', 'name'], sort: ['name'] }, skipNotify: true })
+      .then((res: any) => setServiceOptions(((res?.data?.data as any[]) || []).map((s) => ({ value: String(s.id), label: s.name }))))
+      .catch(() => setServiceOptions([]));
+  }, [adding]);
+
   const addEmployee = async () => {
     let values;
     try {
@@ -177,6 +187,16 @@ export function EmployeeAccountsPanel({ api }: { api: ApiClientLike }) {
       render: (_, r) => h('div', null, h('div', { style: { fontWeight: 500 } }, r.name || '—'), h(Typography.Text, { type: 'secondary', style: { fontSize: 12 } }, r.email || 'no email')),
     },
     { title: 'Job title', dataIndex: 'jobTitle', key: 'jobTitle', render: (v) => (v ? v[0].toUpperCase() + v.slice(1) : '—') },
+    {
+      title: 'Assigned services',
+      key: 'services',
+      render: (_, r) => {
+        const list = r.services || [];
+        if (!list.length) return h(Typography.Text, { type: 'secondary' }, 'None');
+        const shown = list.slice(0, 3);
+        return h(Tooltip, { title: list.map((x) => x.name + (x.active ? '' : ' (inactive)')).join(', ') }, h('span', null, shown.map((x) => h(Tag, { key: x.id, style: { marginBottom: 2 } }, x.name)), list.length > 3 ? h(Tag, null, `+${list.length - 3}`) : null));
+      },
+    },
     { title: 'Employment', dataIndex: 'employment', key: 'employment', render: (v) => (v === 'active' ? h(Tag, { color: 'green' }, 'Active') : v === 'onLeave' ? h(Tag, { color: 'orange' }, 'On leave') : h(Tag, null, v || '—')) },
     { title: 'CRM role', key: 'role', render: (_, r) => (r.crmRoles.length ? r.crmRoles.map((x) => h(Tag, { key: x }, ROLE_LABEL[x] || x)) : '—') },
     { title: 'Linked account', key: 'user', render: (_, r) => (r.user ? h('div', null, r.user.nickname || r.user.username, h('div', null, h(Typography.Text, { type: 'secondary', style: { fontSize: 12 } }, r.user.email || r.user.username || ''))) : '—') },
@@ -314,8 +334,12 @@ export function EmployeeAccountsPanel({ api }: { api: ApiClientLike }) {
             h(Form.Item, { name: 'role', label: 'Job title' }, h(Select, { options: JOB_TITLES, onChange: (v: any) => form.setFieldsValue({ crmRole: pickRole(defaultRole(v), state.assignable || []) }) })),
             h(Form.Item, { name: 'specialty', label: 'Specialty' }, h(Input.TextArea, { rows: 2 })),
             h(Form.Item, { name: 'crmRole', label: 'CRM role', rules: [{ required: true }] }, h(Select, { options: ROLES.filter((r) => (state.assignable || []).includes(r.value)) })),
+            h(
+              Form.Item,
+              { name: 'serviceIds', label: 'Assigned Services', extra: 'Services this employee performs. Can be changed later on the Staff page.' },
+              h(Select, { mode: 'multiple', allowClear: true, showSearch: true, optionFilterProp: 'label', placeholder: 'Search services', options: serviceOptions, 'aria-label': 'Assigned Services' }),
+            ),
           ),
-          h(Typography.Text, { type: 'secondary' }, 'Services performed can be added on the employee record afterwards.'),
         )
       : null,
 

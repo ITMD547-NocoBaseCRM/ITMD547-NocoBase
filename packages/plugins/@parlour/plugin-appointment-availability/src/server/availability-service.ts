@@ -256,13 +256,38 @@ export class AvailabilityService {
     return '';
   }
 
-  async availableStaff(input: { startTime: string | Date; endTime?: string | Date; excludeAppointmentId?: number | string }) {
+  /**
+   * Staff who are free for the slot and perform every service of the booking: `serviceIds` when given, otherwise
+   * the services already on the appointment being changed (`excludeAppointmentId`), so e.g. the dashboard's
+   * "Assign staff" offers only technicians who can do the booked services.
+   */
+  async availableStaff(input: { startTime: string | Date; endTime?: string | Date; excludeAppointmentId?: number | string; serviceIds?: unknown }) {
     const settings = await this.settings();
     const start = new Date(input.startTime);
     const end = input.endTime ? new Date(input.endTime) : new Date(+start + settings.defaultDurationMinutes * 60000);
     if (!Number.isFinite(+start) || !Number.isFinite(+end) || end <= start) throw new AvailabilityError('Choose a valid appointment start and end time.');
     const snapshot = await this.snapshot(start, end, undefined, settings);
-    return { staff: snapshot.staff.filter((row) => !this.unavailableReason(snapshot, row.id, start, end, input.excludeAppointmentId)).map((row) => ({ id: row.id, firstName: row.firstName, lastName: row.lastName })) };
+    const serviceIds = input.serviceIds != null
+      ? normalizeServiceIds(input.serviceIds)
+      : input.excludeAppointmentId != null ? await this.appointmentServiceIds(input.excludeAppointmentId) : [];
+    let qualified: Set<string> | null = null;
+    if (serviceIds.length) {
+      const links = await this.db.getRepository('staffServices').find({ filter: { serviceId: { $in: serviceIds } }, fields: ['staffId', 'serviceId'] });
+      const byStaff = new Map<string, Set<string>>();
+      for (const link of links) {
+        const row = plain(link);
+        const set = byStaff.get(String(row.staffId)) || new Set<string>();
+        set.add(String(row.serviceId));
+        byStaff.set(String(row.staffId), set);
+      }
+      qualified = new Set([...byStaff.entries()].filter(([, set]) => serviceIds.every((id) => set.has(String(id)))).map(([staffId]) => staffId));
+    }
+    return {
+      staff: snapshot.staff
+        .filter((row) => !qualified || qualified.has(String(row.id)))
+        .filter((row) => !this.unavailableReason(snapshot, row.id, start, end, input.excludeAppointmentId))
+        .map((row) => ({ id: row.id, firstName: row.firstName, lastName: row.lastName })),
+    };
   }
 
   async assertShiftChange(shift: any, previous: any, deleting = false, removedIds: Array<number | string> = []) {

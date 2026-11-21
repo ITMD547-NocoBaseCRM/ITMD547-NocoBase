@@ -13,6 +13,9 @@ export class PluginAppointmentAvailabilityServer extends Plugin {
     this.db.on('appointments.beforeUpdate', async (model: any, options: any) => this.validateAppointment(model, options));
     this.db.on('appointmentServices.beforeCreate', async (model: any, options: any) => this.validateAppointmentService(model, options));
     this.db.on('appointmentServices.beforeUpdate', async (model: any, options: any) => this.validateAppointmentService(model, options));
+    // Employee ↔ service assignments: only active services can be newly assigned (existing assignments are kept).
+    this.db.on('staffServices.beforeCreate', async (model: any, options: any) => this.validateServiceAssignment([model], options));
+    this.db.on('staffServices.beforeBulkCreate', async (models: any, options: any) => this.validateServiceAssignment(models, options));
     // The calendar paints a newly created/updated event from the mutation response before it
     // performs another list request. Populate its title before persistence so that first paint
     // contains the staff name instead of the calendar renderer's "N/A" fallback.
@@ -254,6 +257,15 @@ export class PluginAppointmentAvailabilityServer extends Plugin {
       if (model.isNewRecord === true) return [];
     }
     return appointmentServices;
+  }
+
+  private async validateServiceAssignment(models: any[], options: any = {}) {
+    const ids = [...new Set((models || []).map((m: any) => (m?.get ? m.get('serviceId') : m?.serviceId)).filter((id: any) => id != null && id !== '').map(String))];
+    if (!ids.length) return;
+    const services = await this.db.getRepository('services').find({ filter: { id: { $in: ids } }, fields: ['id', 'name', 'active'], transaction: options?.transaction });
+    const inactive = services.filter((s: any) => s.get('active') === false).map((s: any) => s.get('name'));
+    if (inactive.length) throw new AvailabilityError(`Inactive services cannot be assigned: ${inactive.join(', ')}.`);
+    if (services.length < ids.length) throw new AvailabilityError('A selected service no longer exists.');
   }
 
   private async validateAppointment(model: any, options: any = {}) {

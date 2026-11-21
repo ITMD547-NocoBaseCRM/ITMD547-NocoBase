@@ -1,5 +1,5 @@
 {
- "ranAt": "2026-11-20T19:56:24.717Z",
+ "ranAt": "2026-11-21T06:25:04.241Z",
  "note": "manager/member probes ran with an account holding those roles (rbac_manager/rbac_member no longer exist)",
  "results": [
   {
@@ -210,7 +210,7 @@
    "role": "staff",
    "name": "sees only own appointments",
    "pass": true,
-   "detail": "98 rows"
+   "detail": "97 rows"
   },
   {
    "role": "staff",
@@ -228,7 +228,7 @@
    "role": "staff",
    "name": "cannot change another technician's appointment",
    "pass": true,
-   "detail": "appointments:update -> 200"
+   "detail": "appointments:update -> 403"
   },
   {
    "role": "staff",
@@ -244,9 +244,87 @@
   },
   {
    "role": "staff",
-   "name": "can re-save status of own appointment",
+   "name": "cannot create appointments",
    "pass": true,
-   "detail": "appointments:update -> 200"
+   "detail": "appointments:create -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot change status of own appointment",
+   "pass": true,
+   "detail": "appointments:update -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot cancel own appointment",
+   "pass": true,
+   "detail": "appointments:update -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot reschedule own appointment",
+   "pass": true,
+   "detail": "appointments:update -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot reassign own appointment",
+   "pass": true,
+   "detail": "appointments:update -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot edit notes of own appointment",
+   "pass": true,
+   "detail": "appointments:update -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot delete own appointment",
+   "pass": true,
+   "detail": "appointments:destroy -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot add services to own appointment",
+   "pass": true,
+   "detail": "appointmentServices:create -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "sees own service assignments",
+   "pass": true,
+   "detail": "staffServices:list -> 200"
+  },
+  {
+   "role": "staff",
+   "name": "service assignments are own only",
+   "pass": true,
+   "detail": "4 rows"
+  },
+  {
+   "role": "staff",
+   "name": "cannot add a service assignment",
+   "pass": true,
+   "detail": "staffServices:create -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot remove a service assignment",
+   "pass": true,
+   "detail": "staffServices:destroy -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot change own assigned services",
+   "pass": true,
+   "detail": "staff:update -> 403"
+  },
+  {
+   "role": "staff",
+   "name": "cannot change assigned services through the association",
+   "pass": true,
+   "detail": "staff/390349123682304/services:set -> 403"
   },
   {
    "role": "staff",
@@ -270,7 +348,7 @@
    "role": "staff",
    "name": "sees only customers of own appointments",
    "pass": true,
-   "detail": "33 rows"
+   "detail": "32 rows"
   },
   {
    "role": "staff",
@@ -336,7 +414,7 @@
    "role": "staff",
    "name": "scores show only own (staffId param ignored)",
    "pass": true,
-   "detail": "{\"data\":{\"minRankable\":5,\"staff\":[{\"staffId\":\"390349123682304\",\"count\":1,\"sum\":5,\"average\":5,\"distribution\":[0,0,0,0,1],\"flagged\":0,\"lowSample\":true}]}}"
+   "detail": "{\"data\":{\"minRankable\":5,\"staff\":[]}}"
   },
   {
    "role": "staff",
@@ -631,6 +709,30 @@
    "name": "cannot record consent",
    "pass": true,
    "detail": "communication_consent_events:create -> 403"
+  },
+  {
+   "role": "receptionist",
+   "name": "views employee-service assignments",
+   "pass": true,
+   "detail": "staffServices:list -> 200"
+  },
+  {
+   "role": "receptionist",
+   "name": "cannot add a service assignment",
+   "pass": true,
+   "detail": "staffServices:create -> 403"
+  },
+  {
+   "role": "receptionist",
+   "name": "cannot remove a service assignment",
+   "pass": true,
+   "detail": "staffServices:destroy -> 403"
+  },
+  {
+   "role": "receptionist",
+   "name": "cannot change assigned services through the association",
+   "pass": true,
+   "detail": "staff/390349123682304/services:set -> 403"
   },
   {
    "role": "receptionist",
