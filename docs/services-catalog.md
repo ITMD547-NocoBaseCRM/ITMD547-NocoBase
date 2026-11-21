@@ -123,6 +123,15 @@ Services → Service List:
 | Re-running the import: 0 creates, 0 updates | ✓ |
 | Filters (category including extra listings, type, active) | ✓ |
 | Unit tests: `yarn test:services-catalog` (7), Sunday-only and date window (2, availability tests) | ✓ |
+| Sunday facial refused on a Saturday (also unassigned), accepted on a Sunday | ✓ |
+| New service booked after a Manager assigned the technician: price $60 and 30 min copied to the booking | ✓ |
+| Technician not assigned to the service: booking refused | ✓ |
+| Package session booked: no price on the line (package total not charged per session) | ✓ |
+| Manager creates, edits and deletes services; Receptionist and Staff cannot edit (403) | ✓ |
+| Staff: own services with list prices; booked prices hidden; revenue aggregate refused (403) | ✓ |
+| RBAC live suite (incl. financial restrictions, reviews, Staff Performance) | 188/188 |
+
+Test bookings and technician links created for these checks were removed afterwards.
 
 ## 6. Rollback
 
