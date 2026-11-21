@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AvailabilityError, AvailabilityService } from './availability-service';
+import { AvailabilityError, AvailabilityService, serviceBookingBlock } from './availability-service';
 
 function serviceWithAssignments(assignedServiceIds: Array<number | string>) {
   const queries: any[] = [];
@@ -57,4 +57,21 @@ test('rejects malformed selected service IDs', async () => {
     service.assertStaffProvidesServices(10, ['not-a-service-id']),
     (error: unknown) => error instanceof AvailabilityError && /invalid ID/.test(error.message),
   );
+});
+
+test('service booking days: Sunday-only services are refused on other days', () => {
+  const sunday = { name: 'Signature Facial Sundays- SUNDAYS ONLY', availableDays: ['sun'] };
+  assert.equal(serviceBookingBlock(sunday, '2026-11-22'), null); // Sunday
+  assert.match(serviceBookingBlock(sunday, '2026-11-21') || '', /only be booked on Sundays/); // Saturday
+  assert.equal(serviceBookingBlock({ name: 'Bikini wax', availableDays: null }, '2026-11-21'), null);
+  assert.equal(serviceBookingBlock({ name: 'Bikini wax', availableDays: [] }, '2026-11-21'), null);
+});
+
+test('service booking window: optional promotion dates are inclusive', () => {
+  const promo = { name: 'Thanksgiving Self-Care Hydra Facial', availableFrom: '2026-11-20', availableUntil: '2026-11-30' };
+  assert.equal(serviceBookingBlock(promo, '2026-11-20'), null);
+  assert.equal(serviceBookingBlock(promo, '2026-11-30'), null);
+  assert.match(serviceBookingBlock(promo, '2026-11-19') || '', /available from 2026-11-20/);
+  assert.match(serviceBookingBlock(promo, '2026-12-01') || '', /until 2026-11-30/);
+  assert.equal(serviceBookingBlock({ name: 'No dates' }, '2030-01-01'), null); // no dates were supplied: no restriction
 });

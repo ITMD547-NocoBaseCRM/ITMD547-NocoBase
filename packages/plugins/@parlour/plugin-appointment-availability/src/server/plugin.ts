@@ -262,7 +262,12 @@ export class PluginAppointmentAvailabilityServer extends Plugin {
     const reactivated = model.changed?.('status') && ['cancelled', 'noShow'].includes(model.previous?.('status')) && !['cancelled', 'noShow'].includes(values.status);
     const schedulingChanged = !isExisting || reactivated || ['staffId', 'startTime', 'endTime', 'selectedServices', 'selectedServiceIds'].some((field) => model.changed?.(field));
     if (!schedulingChanged) return;
-    if (!values.staffId || ['cancelled', 'noShow'].includes(values.status)) return;
+    if (['cancelled', 'noShow'].includes(values.status)) return;
+    if (!values.staffId) {
+      // Unassigned appointments: no staff checks, but service days (e.g. Sunday-only) still apply.
+      await this.availability.assertServicesBookable(this.submittedServiceIds(values, model) ?? [], values.startTime, options?.transaction);
+      return;
+    }
     try {
       const submittedServiceIds = this.submittedServiceIds(values, model);
       const serviceIds = submittedServiceIds ?? (isExisting

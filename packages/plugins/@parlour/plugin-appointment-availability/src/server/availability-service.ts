@@ -81,6 +81,26 @@ function dateOnlyValue(value: unknown) {
   return typeof value === 'string' ? value.slice(0, 10) : '';
 }
 
+const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const DAY_NAMES: Record<string, string> = { sun: 'Sundays', mon: 'Mondays', tue: 'Tuesdays', wed: 'Wednesdays', thu: 'Thursdays', fri: 'Fridays', sat: 'Saturdays' };
+
+/**
+ * Why a service cannot be booked on a business date (YYYY-MM-DD, salon time zone), or null. Services may limit the
+ * days they can be booked (e.g. a Sunday-only promotion: availableDays = ['sun']) and may have an optional date
+ * window (availableFrom / availableUntil, inclusive). Empty values mean no restriction.
+ */
+export function serviceBookingBlock(service: { name?: string | null; availableDays?: unknown; availableFrom?: unknown; availableUntil?: unknown }, date: string): string | null {
+  const name = service.name || 'This service';
+  const days = Array.isArray(service.availableDays) ? service.availableDays.map(String) : [];
+  const day = DAY_KEYS[new Date(`${date}T12:00:00Z`).getUTCDay()];
+  if (days.length && !days.includes(day)) return `${name} can only be booked on ${days.map((d) => DAY_NAMES[d] || d).join(', ')}.`;
+  const from = service.availableFrom ? String(service.availableFrom).slice(0, 10) : null;
+  const until = service.availableUntil ? String(service.availableUntil).slice(0, 10) : null;
+  if (from && date < from) return `${name} is available from ${from}.`;
+  if (until && date > until) return `${name} was available until ${until}.`;
+  return null;
+}
+
 export class AvailabilityError extends Error {
   constructor(message: string) {
     super(message);
@@ -354,7 +374,29 @@ export class AvailabilityService {
     };
   }
 
+  /** Service-specific booking days and optional promotion dates (checked on the salon's calendar date). */
+  async assertServicesBookable(serviceIds: unknown, startTime: Date | string, transaction?: any) {
+    const ids = normalizeServiceIds(serviceIds);
+    if (!ids.length) return;
+    const collection = this.db.getCollection?.('services');
+    if (collection && !collection.getField?.('availableDays') && !collection.getField?.('availableFrom')) return;
+    const start = new Date(startTime);
+    if (Number.isNaN(start.getTime())) return;
+    const settings = await this.settings();
+    const date = localDate(start, settings.timeZone);
+    const records = await this.db.getRepository('services').find({
+      filter: { id: { $in: ids } },
+      fields: ['id', 'name', 'availableDays', 'availableFrom', 'availableUntil'],
+      ...(transaction ? { transaction } : {}),
+    });
+    for (const record of records) {
+      const reason = serviceBookingBlock(plain(record), date);
+      if (reason) throw new AvailabilityError(reason);
+    }
+  }
+
   async assertAvailable(input: { staffId?: number | string; startTime: Date | string; endTime?: Date | string; durationMinutes?: number; excludeAppointmentId?: number | string; serviceIds?: unknown; transaction?: any }) {
+    await this.assertServicesBookable(input.serviceIds, input.startTime, input.transaction);
     if (!input.staffId) return; // Appointments may be deliberately unassigned.
     await this.assertStaffProvidesServices(input.staffId, input.serviceIds, input.transaction);
     const start = new Date(input.startTime);
