@@ -10,11 +10,16 @@ import {
   INVITATIONS,
   MODERATION_EVENTS,
   PUBLIC_RESOURCE,
+  REMINDER_INSTRUCTION_TYPE,
+  REMINDER_SETTINGS,
+  REMINDERS,
   REVIEWS,
   TOKEN_HEADER,
 } from '../constants';
 import { FixedWindowLimiter } from './core/rate-limit';
 import { ReviewInvitationInstruction } from './instruction';
+import { ReviewReminderInstruction } from './reminder-instruction';
+import { ReminderService } from './reminder-service';
 import { MODERATION_FLAG, ReviewError, ReviewService, SUBMISSION_FLAG } from './service';
 
 /** Actions each review resource accepts. Everything else (create, update, destroy, ...) is refused for everyone. */
@@ -23,21 +28,35 @@ const MANAGED_ACTIONS: Record<string, string[]> = {
   [INVITATIONS]: ['list', 'get'],
   [DELIVERIES]: ['list', 'get'],
   [MODERATION_EVENTS]: ['list', 'get'],
-  [ADMIN_RESOURCE]: ['appointmentSummary', 'sendNow', 'resend', 'revoke', 'regenerate', 'manualLink', 'moderate', 'listReviews', 'scores'],
+  [REMINDERS]: ['list', 'get'],
+  [REMINDER_SETTINGS]: ['list', 'get'],
+  [ADMIN_RESOURCE]: [
+    'appointmentSummary', 'sendNow', 'resend', 'revoke', 'regenerate', 'manualLink', 'moderate', 'listReviews', 'scores',
+    'listReminders', 'retryReminder', 'sendReminderNow', 'reminderSettings', 'updateReminderSettings',
+  ],
 };
 const IMMUTABLE_REVIEW_FIELDS = ['appointmentId', 'customerId', 'staffId', 'invitationId', 'rating', 'comment', 'submittedAt'];
 const MINUTES_15 = 15 * 60 * 1000;
 
 export class PluginCustomerReviewsServer extends Plugin {
   private reviewService?: ReviewService;
+  private reminderService?: ReminderService;
   // Per client IP. Tokens have 256 bits of entropy, so these limits are about abuse, not guessing.
   private readonly inspectLimiter = new FixedWindowLimiter(60, MINUTES_15);
   private readonly submitLimiter = new FixedWindowLimiter(20, MINUTES_15);
 
   get reviews(): ReviewService {
     // Resolved lazily: the database handle is assigned after plugin fields are initialized.
-    if (!this.reviewService) this.reviewService = new ReviewService(this.app);
+    if (!this.reviewService) {
+      this.reviewService = new ReviewService(this.app);
+      this.reviewService.reminders = new ReminderService(this.app, this.reviewService);
+      this.reminderService = this.reviewService.reminders;
+    }
     return this.reviewService;
+  }
+
+  get reminders(): ReminderService {
+    return this.reviews.reminders as ReminderService;
   }
 
   async beforeLoad() {
@@ -76,7 +95,7 @@ export class PluginCustomerReviewsServer extends Plugin {
     // Deployments run `yarn start` without `nocobase upgrade`: create this plugin's missing tables on start.
     // Nothing that exists is altered, except adding the rating CHECK constraint once on PostgreSQL.
     this.app.on('beforeStart', async () => {
-      for (const name of [REVIEWS, INVITATIONS, DELIVERIES, MODERATION_EVENTS]) {
+      for (const name of [REVIEWS, INVITATIONS, DELIVERIES, MODERATION_EVENTS, REMINDERS, REMINDER_SETTINGS]) {
         const collection = this.db.getCollection(name);
         if (collection && !(await collection.existsInDb())) {
           await collection.sync();
@@ -84,6 +103,12 @@ export class PluginCustomerReviewsServer extends Plugin {
         }
       }
       await this.ensureRatingCheck();
+      try {
+        await this.reminders.ensureSettingsRow();
+        await this.reminders.ensureInAppChannel();
+      } catch (error) {
+        this.app.logger.warn('customer-reviews: reminder setup incomplete', { error: error instanceof Error ? error.message : String(error) });
+      }
     });
   }
 
@@ -162,6 +187,10 @@ export class PluginCustomerReviewsServer extends Plugin {
     const userId = (ctx: any) => ctx.state?.currentUser?.id ?? null;
     const values = (ctx: any) => ctx.action.params.values || {};
     const param = (ctx: any, key: string) => values(ctx)[key] ?? ctx.action.params[key] ?? ctx.action.params.filterByTk;
+    const rolesOf = (ctx: any): string[] => (ctx.state.currentRoles?.length ? ctx.state.currentRoles : [ctx.state.currentRole].filter(Boolean));
+    // Review managers (Admin, Manager): the roles that may moderate.
+    const fullAccess = (ctx: any) => rolesOf(ctx).includes('root') || rolesOf(ctx).some((name) => (this.app.acl as any).getRole(name)?.snippetAllowed(`${ADMIN_RESOURCE}:moderate`) === true);
+    const isAdmin = (ctx: any) => rolesOf(ctx).some((name) => name === 'root' || name === 'admin');
 
     this.app.resourceManager.define({
       name: ADMIN_RESOURCE,
@@ -177,6 +206,28 @@ export class PluginCustomerReviewsServer extends Plugin {
         }),
         listReviews: run((ctx) => this.reviews.listReviews({ ...ctx.action.params, ...values(ctx) })),
         moderate: run((ctx) => this.reviews.moderate(param(ctx, 'reviewId'), String(values(ctx).action || ''), values(ctx).reason, userId(ctx))),
+        // ---- reminders (Admin/Manager through pm.customer-reviews; Receptionist list + retry when allowed)
+        listReminders: run((ctx) => this.reminders.list({ ...ctx.action.params, ...values(ctx) })),
+        retryReminder: run(async (ctx) => {
+          if (!fullAccess(ctx)) {
+            const settings = await this.reminders.settings();
+            if (!settings.receptionistCanRetry) ctx.throw(403, 'Retrying reminders is not enabled for your role. Ask an administrator.');
+          }
+          return this.reminders.retry(param(ctx, 'reminderId'), userId(ctx));
+        }),
+        sendReminderNow: run(async (ctx) => {
+          if (!fullAccess(ctx)) ctx.throw(403, 'No permissions');
+          return this.reminders.sendNext(param(ctx, 'invitationId'), userId(ctx));
+        }),
+        reminderSettings: run(async (ctx) => {
+          const settings = await this.reminders.settings();
+          // What the current role may do on the page (the actions enforce the same rules themselves).
+          return { ...settings, canEdit: isAdmin(ctx), canSendNow: fullAccess(ctx), canRetry: fullAccess(ctx) || settings.receptionistCanRetry };
+        }),
+        updateReminderSettings: run(async (ctx) => {
+          if (!isAdmin(ctx)) ctx.throw(403, 'Only an administrator can change reminder settings.');
+          return this.reminders.updateSettings(values(ctx), userId(ctx));
+        }),
         scores: run(async (ctx) => {
           // Managers (anyone who may moderate reviews) see every technician. A technician sees only their own
           // scores: the staff record is looked up from the signed-in user on the server, whatever staffId was sent.
@@ -221,7 +272,7 @@ export class PluginCustomerReviewsServer extends Plugin {
             const actionPath = `${resource}:${action}`;
             const allowed = roles.includes('root') || roles.some((name) => (this.app.acl as any).getRole(name)?.snippetAllowed(actionPath) === true);
             if (!allowed) ctx.throw(403, 'No permissions');
-            if (resource === INVITATIONS && (action === 'list' || action === 'get')) ctx.action.mergeParams({ except: ['tokenHash'] });
+            if ((resource === INVITATIONS || resource === REMINDERS) && (action === 'list' || action === 'get')) ctx.action.mergeParams({ except: ['tokenHash'] });
           }
         }
         await next();
@@ -237,6 +288,7 @@ export class PluginCustomerReviewsServer extends Plugin {
       return;
     }
     workflow.registerInstruction(INSTRUCTION_TYPE, new ReviewInvitationInstruction(workflow, () => this.reviews));
+    workflow.registerInstruction(REMINDER_INSTRUCTION_TYPE, new ReviewReminderInstruction(workflow, () => this.reminders));
   }
 }
 

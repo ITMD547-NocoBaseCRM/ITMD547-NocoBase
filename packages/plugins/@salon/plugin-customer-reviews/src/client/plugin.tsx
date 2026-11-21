@@ -1,6 +1,7 @@
 import { Plugin } from '@nocobase/client';
-import { INSTRUCTION_TYPE, REVIEW_ROUTE_PATH } from '../constants';
+import { INSTRUCTION_TYPE, REMINDER_INSTRUCTION_TYPE, REVIEW_ROUTE_PATH } from '../constants';
 import { ReviewInvitationInstruction } from './ReviewInstruction';
+import { ReviewReminderInstruction } from './ReviewReminderInstruction';
 
 /**
  * Legacy client. This app runs in `legacy-default` entry mode, so public routes such as `/review` are served
@@ -17,6 +18,7 @@ export class PluginCustomerReviewsClient extends Plugin {
 
     const workflow: any = this.app.pm.get('workflow');
     workflow?.registerInstruction?.(INSTRUCTION_TYPE, ReviewInvitationInstruction);
+    workflow?.registerInstruction?.(REMINDER_INSTRUCTION_TYPE, ReviewReminderInstruction);
   }
 }
 
