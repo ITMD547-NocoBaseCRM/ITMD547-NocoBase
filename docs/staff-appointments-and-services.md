@@ -32,17 +32,19 @@
   - Note: the repo copy of `scripts/ui/appointment-details-staff.js` doesn't parse (curly quotes used as string
     quotes) and differs from what is deployed. It was left as is; the patch works on the deployed code.
 
-### Assigned Services (same relationship everywhere)
+### Services (same relationship everywhere)
 
 - **Add Staff and Edit Staff forms (Staff page):**
-  - an "Assigned Services" field (`staff.services`): searchable multi-select with removable tags, loaded from the
+  - a "Services" field (`staff.services`): searchable multi-select with removable tags, loaded from the
     Services collection and limited to active services;
   - the Staff table has a Services column, and the details view already showed services.
 - **Add Employee (Staff Access → "Add employee & invite"):**
-  - an "Assigned Services" searchable multi-select (active services, names only);
+  - a "Services" searchable multi-select (active services, names only);
   - `employeeOnboarding:createAndInvite` validates the ids (existing, active) before creating anything and saves
     them through the same `staff.services` relationship;
-  - the Employee accounts table has an "Assigned services" column.
+  - the Employee accounts table has a "Services" column.
+- **Specialty removed from the forms:** Add Staff, Edit Staff and Add Employee no longer show a Specialty field,
+  and the Staff search no longer searches it. The `staff.specialty` column and existing values are kept (not deleted).
 - **Server rule:** a new assignment of an **inactive** service is refused (`staffServices` before create, any path:
   forms, API, association). Existing assignments are kept.
 
@@ -86,7 +88,7 @@
   - Booking a technician for a service they don't perform was refused.
   - The probe employee was removed afterwards.
 - UI:
-  - The Add Staff form shows "Assigned Services" with search and tags; inactive services aren't offered.
+  - The Add Staff form shows "Services" with search and tags; inactive services aren't offered.
   - As Staff, the Appointments calendar and list show no Add or Import buttons.
 
 ## Files

@@ -104,7 +104,7 @@ export function EmployeeAccountsPanel({ api }: { api: ApiClientLike }) {
     if (ok) setInvite(null);
   };
 
-  // "Assigned Services": active services from the Services collection (names only, no prices).
+  // "Services": active services from the Services collection (names only, no prices).
   const [serviceOptions, setServiceOptions] = useState<{ value: string; label: string }[]>([]);
   useEffect(() => {
     if (!adding) return;
@@ -188,7 +188,7 @@ export function EmployeeAccountsPanel({ api }: { api: ApiClientLike }) {
     },
     { title: 'Job title', dataIndex: 'jobTitle', key: 'jobTitle', render: (v) => (v ? v[0].toUpperCase() + v.slice(1) : '—') },
     {
-      title: 'Assigned services',
+      title: 'Services',
       key: 'services',
       render: (_, r) => {
         const list = r.services || [];
@@ -332,12 +332,11 @@ export function EmployeeAccountsPanel({ api }: { api: ApiClientLike }) {
             h(Form.Item, { name: 'email', label: 'Email (the invitation goes here)', rules: [{ required: true, type: 'email' }] }, h(Input)),
             h(Form.Item, { name: 'phone', label: 'Phone' }, h(Input)),
             h(Form.Item, { name: 'role', label: 'Job title' }, h(Select, { options: JOB_TITLES, onChange: (v: any) => form.setFieldsValue({ crmRole: pickRole(defaultRole(v), state.assignable || []) }) })),
-            h(Form.Item, { name: 'specialty', label: 'Specialty' }, h(Input.TextArea, { rows: 2 })),
             h(Form.Item, { name: 'crmRole', label: 'CRM role', rules: [{ required: true }] }, h(Select, { options: ROLES.filter((r) => (state.assignable || []).includes(r.value)) })),
             h(
               Form.Item,
-              { name: 'serviceIds', label: 'Assigned Services', extra: 'Services this employee performs. Can be changed later on the Staff page.' },
-              h(Select, { mode: 'multiple', allowClear: true, showSearch: true, optionFilterProp: 'label', placeholder: 'Search services', options: serviceOptions, 'aria-label': 'Assigned Services' }),
+              { name: 'serviceIds', label: 'Services', extra: 'Services this employee performs. Can be changed later on the Staff page.' },
+              h(Select, { mode: 'multiple', allowClear: true, showSearch: true, optionFilterProp: 'label', placeholder: 'Search services', options: serviceOptions, 'aria-label': 'Services' }),
             ),
           ),
         )

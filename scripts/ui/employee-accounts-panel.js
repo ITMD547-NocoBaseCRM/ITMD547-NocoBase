@@ -322,7 +322,6 @@ function EmployeeAccounts() {
             h(Form.Item, { name: 'email', label: 'Email (the invitation goes here)', rules: [{ required: true, type: 'email' }] }, h(Input)),
             h(Form.Item, { name: 'phone', label: 'Phone' }, h(Input)),
             h(Form.Item, { name: 'role', label: 'Job title' }, h(Select, { options: JOB_TITLES, onChange: (v) => form.setFieldsValue({ crmRole: defaultRole(v) }) })),
-            h(Form.Item, { name: 'specialty', label: 'Specialty' }, h(Input.TextArea, { rows: 2 })),
             h(Form.Item, { name: 'crmRole', label: 'CRM role', rules: [{ required: true }] }, h(Select, { options: ROLES })),
           ),
           h(Typography.Text, { type: 'secondary' }, 'Services performed can be added on the employee record afterwards.'),
