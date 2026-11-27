@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  birthMonthDay, consentChanges, generateCode, generateReference, generateToken, hashSecret, isValidIdempotencyKey,
+  birthMonthDay, bookingPrice, consentChanges, generateCode, generateReference, generateToken, hashSecret, isValidIdempotencyKey,
   isWellFormedToken, normalizeEmail, normalizePhone, onlineAvailability, parseCustomerInput, phoneKey, priceSummary,
   profileUpdates, sameHash, technicianName,
 } from '../core';
@@ -118,8 +118,11 @@ describe('onlineAvailability', () => {
     expect(onlineAvailability({ id: 1, serviceType: 'service', price: null, durationMinutes: 30 }, none)).toBe('call');
     expect(onlineAvailability({ id: 1, serviceType: 'service', price: 0, durationMinutes: 30 }, none)).toBe('bookable');
   });
-  it('sends packages to the phone and hides membership services from ineligible customers', () => {
-    expect(onlineAvailability({ id: 2, serviceType: 'package', price: 400, durationMinutes: 60 }, none)).toBe('call');
+  it('books packages at their package price and hides membership services from ineligible customers', () => {
+    expect(onlineAvailability({ id: 2, serviceType: 'package', price: null, packagePrice: '400.00', durationMinutes: 60 }, none)).toBe('bookable');
+    expect(bookingPrice({ id: 2, serviceType: 'package', price: null, packagePrice: '400.00' })).toBe(400);
+    expect(onlineAvailability({ id: 2, serviceType: 'package', price: null, packagePrice: null, durationMinutes: 60 }, none)).toBe('call');
+    expect(bookingPrice({ id: 2, serviceType: 'service', price: null, packagePrice: '400.00' })).toBeNull();
     expect(onlineAvailability({ id: 3, serviceType: 'membership', price: null, durationMinutes: 30 }, none)).toBe('hidden');
     expect(onlineAvailability({ id: 3, serviceType: 'membership', price: null, durationMinutes: 30 }, new Set(['3']))).toBe('membership');
   });

@@ -40,7 +40,7 @@ To link from beautywithinchicago.com, use `https://<portal host>/booking`.
 | Question | Decision |
 |---|---|
 | Services no single technician can combine | Explain and ask to book separately |
-| What is bookable online | Regular services and priced promotions. The membership service only for a verified customer whose active membership includes it. Packages and unpriced items show "Call to book". |
+| What is bookable online | Regular services, priced promotions and packages (packages at their package price, as on beautywithinchicago.com/book-online; the appointment is the first session). The membership service only for a verified customer whose active membership includes it. Items with no price show "Call to book". |
 | Booking management link | View + request cancel/reschedule (front desk is notified and acts). No self-service changes, no invented deadlines or fees. |
 | Booking window | 2 h minimum notice, 60 days ahead, no buffer, 15-minute steps (editable, §6) |
 | Initial status of a new customer | `active` (the customers table has no default and no rule; this matches customers added at the desk) |
@@ -53,8 +53,11 @@ To link from beautywithinchicago.com, use `https://<portal host>/booking`.
   - `membership`: the membership service, for a verified customer with an active membership (status active,
     within start/end dates) whose benefits include it. Shown as "Included". It is never priced as $0, and its
     `priceAtBooking` stays empty.
-  - `call`: packages, anything without a price or duration, and services nobody is assigned to. These show
-    "Call to book". **Today only Swedish Massage and Deep Tissue Massage have technicians assigned**, so the
+  - packages are `bookable` at their **package price** (`packagePrice`, e.g. Body Sculpting Cavitation package
+    $400 · 4 sessions). The booking is the first session; `priceAtBooking` holds the package price; the page and
+    the email say "package of N sessions (session 1)".
+  - `call`: anything without a price (or package price) or duration, and services nobody is assigned to. These
+    show "Call to book". **Today only Swedish Massage and Deep Tissue Massage have technicians assigned**, so the
     other services show "Call to book" until they are assigned in Staff / Staff Access.
   - hidden: inactive services, and the membership service for everyone else.
 - Skin profile questions appear once when any selected service is in a facial, waxing, brow, lash, makeup or

@@ -1,7 +1,7 @@
 import PluginNotificationManagerServer from '@nocobase/plugin-notification-manager';
 import type { Application } from '@nocobase/server';
 import {
-  CONSENT_KEYS, ConsentKey, Enums, consentChanges, generateCode, generateReference, generateToken, hashSecret,
+  CONSENT_KEYS, ConsentKey, Enums, bookingPrice, consentChanges, generateCode, generateReference, generateToken, hashSecret,
   isValidEmail, isValidIdempotencyKey, isWellFormedToken, normalizeEmail, onlineAvailability, parseCustomerInput,
   phoneKey, priceSummary, profileUpdates, sameHash, technicianName,
 } from './core';
@@ -227,7 +227,7 @@ export class BookingService {
     const ids = [...new Set(serviceIds.map(String))];
     if (ids.some((id) => !/^\d{1,20}$/.test(id))) throw new BookingError('services', 'Choose services from the list.');
     const eligible = await this.membershipServiceIds(customerId);
-    const rows = (await this.repo('services').find({ filter: { id: { $in: ids } }, fields: ['id', 'name', 'price', 'durationMinutes', 'serviceType', 'active', 'availableDays', 'availableFrom', 'availableUntil'] })).map(plain);
+    const rows = (await this.repo('services').find({ filter: { id: { $in: ids } }, fields: ['id', 'name', 'price', 'packagePrice', 'packageSessions', 'durationMinutes', 'serviceType', 'active', 'availableDays', 'availableFrom', 'availableUntil'] })).map(plain);
     if (rows.length !== ids.length) throw new BookingError('services', 'A selected service is no longer available. Please review your selection.', 409);
     const services = ids.map((id) => rows.find((r: any) => String(r.id) === id));
     const performed = await this.performedServiceIds();
@@ -237,7 +237,12 @@ export class BookingService {
       s.mode = mode;
     }
     const durationMinutes = services.reduce((sum: number, s: any) => sum + Number(s.durationMinutes), 0);
-    const lines = services.map((s: any) => ({ id: String(s.id), name: s.name, durationMinutes: Number(s.durationMinutes), price: s.mode === 'membership' ? null : Number(s.price), included: s.mode === 'membership' }));
+    // A package is booked as its first session, at the package price (a package total, not a per-session price).
+    const lines = services.map((s: any) => ({
+      id: String(s.id), name: s.name, durationMinutes: Number(s.durationMinutes),
+      price: s.mode === 'membership' ? null : bookingPrice(s), included: s.mode === 'membership',
+      packageSessions: s.serviceType === 'package' && s.packageSessions ? Number(s.packageSessions) : null,
+    }));
     return { ids, services, durationMinutes, lines, ...priceSummary(lines) };
   }
 
@@ -614,6 +619,7 @@ export class BookingService {
       durationMinutes: Number(l.durationAtBooking) || Number(l.service?.durationMinutes) || null,
       price: l.priceAtBooking === null || l.priceAtBooking === undefined ? null : Number(l.priceAtBooking),
       included: (l.service?.serviceType || '') === 'membership',
+      packageSessions: (l.service?.serviceType || '') === 'package' && l.service?.packageSessions ? Number(l.service.packageSessions) : null,
     }));
     const totals = priceSummary(services);
     const c = plain(customer) || {};
@@ -714,7 +720,7 @@ export class BookingService {
   }
 
   private confirmationEmail(detail: any, firstName: string, manageUrl: string, options: OnlineOptions, when: string) {
-    const rows = detail.services.map((s: any) => `${s.name} — ${s.durationMinutes} min — ${s.included ? 'Included in membership' : s.price === null ? 'Price on request' : money(s.price)}`);
+    const rows = detail.services.map((s: any) => `${s.name} — ${s.durationMinutes} min — ${s.included ? 'Included in membership' : s.price === null ? 'Price on request' : money(s.price)}${s.packageSessions ? ` (package of ${s.packageSessions} sessions; this is session 1)` : ''}`);
     const total = `${money(detail.estimatedTotal)}${detail.includedCount ? ` + ${detail.includedCount} membership-included service(s)` : ''}`;
     const contact = [options.businessPhone, options.businessEmail, options.businessAddress].filter(Boolean).join(' · ');
     const text = [

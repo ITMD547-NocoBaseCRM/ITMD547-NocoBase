@@ -120,7 +120,7 @@ const SERVICES = [
   s('massage-lymphatic', 'Lymphatic Massage', 'massage-body-care', 60, '160.00'),
   s('body-rf-skin-tightening', 'Radio Frequency Skin Tightening', 'massage-body-care', 60, '100.00'),
   s('massage-30', 'Massage 30 MIN', 'massage-body-care', 30, '60.00'),
-  s('massage-sculpting', 'Sculping massage', 'massage-body-care', 60, null), // price not specified in the source
+  s('massage-sculpting', 'Sculping massage', 'massage-body-care', 60, null, { serviceType: 'package', packagePrice: '500.00', packageSessions: 5, description: '5 sessions included. Valid for 12 months.', alsoListedIn: ['packages'] }), // $500 package (booking site)
   s('body-sculpting-cavitation', 'Body Sculpting Cavitation', 'massage-body-care', 60, '125.00'),
   s('massage-duo', 'Massage Duo', 'massage-body-care', 60, '240.00'),
   s('massage-deep-tissue', 'Deep Tissue Massage', 'massage-body-care', 60, '140.00'),

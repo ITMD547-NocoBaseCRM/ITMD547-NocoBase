@@ -219,14 +219,28 @@ export function consentChanges(current: Record<string, any>, requested: Partial<
 
 // ------------------------------------------------------------------ catalog
 
-export type CatalogService = { id: any; name?: string; serviceType?: string | null; price?: unknown; durationMinutes?: unknown; active?: boolean };
+export type CatalogService = { id: any; name?: string; serviceType?: string | null; price?: unknown; packagePrice?: unknown; durationMinutes?: unknown; active?: boolean };
+
+const num = (v: unknown) => (v === null || v === undefined || v === '' ? NaN : Number(v));
+
+/**
+ * The price a booking is made at: the regular price, or for a package without one, the package price (the
+ * customer books the first session of the package). Null when there is none: never treated as zero.
+ */
+export function bookingPrice(service: CatalogService): number | null {
+  const regular = num(service.price);
+  if (Number.isFinite(regular) && regular >= 0) return regular;
+  const pkg = num(service.packagePrice);
+  if ((service.serviceType || 'service') === 'package' && Number.isFinite(pkg) && pkg >= 0) return pkg;
+  return null;
+}
 
 /**
  * How a service appears online:
  * - "bookable": active regular services and promotions with a price and duration;
  * - "membership": the membership service, bookable only for a verified customer whose active membership includes it;
- * - "call": shown with "Call to book" (packages, and anything without a price or duration; a missing price is
- *   never treated as zero);
+ * - "call": shown with "Call to book" (anything without a price or duration; a missing price is never treated
+ *   as zero). Packages are bookable at their package price;
  * - "hidden": inactive, or a membership service the customer is not eligible for.
  */
 export function onlineAvailability(service: CatalogService, eligibleMembershipServiceIds: Set<string>): 'bookable' | 'membership' | 'call' | 'hidden' {
@@ -235,9 +249,7 @@ export function onlineAvailability(service: CatalogService, eligibleMembershipSe
   const duration = Number(service.durationMinutes);
   const hasDuration = Number.isFinite(duration) && duration > 0;
   if (type === 'membership') return eligibleMembershipServiceIds.has(String(service.id)) && hasDuration ? 'membership' : 'hidden';
-  if (type === 'package') return 'call';
-  const price = service.price === null || service.price === undefined || service.price === '' ? NaN : Number(service.price);
-  if (!Number.isFinite(price) || price < 0 || !hasDuration) return 'call';
+  if (bookingPrice(service) === null || !hasDuration) return 'call';
   return 'bookable';
 }
 

@@ -67,6 +67,18 @@ function usePageHead(title: string) {
   }, [title]);
 }
 
+/** Price shown and totalled for a service: regular price, or a package's price when it has none. */
+function priceOf(s: Service): number | null {
+  if (s.price !== null && s.price !== undefined) return s.price;
+  return s.serviceType === 'package' ? s.packagePrice : null;
+}
+function priceLabel(s: Service) {
+  if (s.mode === 'membership') return 'Included';
+  const p = priceOf(s);
+  if (p === null) return '';
+  return `${money(p)}${s.serviceType === 'package' && s.packageSessions ? ` · ${s.packageSessions} sessions` : ''}`;
+}
+
 function promoText(p: Service['promo']) {
   if (!p) return '';
   const parts: string[] = [];
@@ -384,7 +396,7 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
   const stepIndex = STEPS.findIndex((s) => s.key === step);
   const techName = technicianId === 'any' ? 'Any available technician' : options?.technicians.find((t) => t.id === technicianId)?.name || '';
   const duration = options?.durationMinutes ?? selectedServices.reduce((s, x) => s + (x.durationMinutes || 0), 0);
-  const total = options?.estimatedTotal ?? selectedServices.reduce((s, x) => s + (x.price || 0), 0);
+  const total = options?.estimatedTotal ?? selectedServices.reduce((s, x) => s + (x.mode === 'membership' ? 0 : priceOf(x) || 0), 0);
   const includedCount = selectedServices.filter((s) => s.mode === 'membership').length;
 
   const summary = (
@@ -396,7 +408,7 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
             <li key={s.id}>
               <span>{s.name}<br /><span className="bwb-help">{minutes(s.durationMinutes)}</span></span>
               <span style={{ whiteSpace: 'nowrap' }}>
-                {s.mode === 'membership' ? 'Included' : money(s.price)}
+                {priceLabel(s)}
                 {step !== 'done' && step !== 'review' && <button type="button" className="bwb-remove" aria-label={`Remove ${s.name}`} onClick={() => toggleService(s.id)}>×</button>}
               </span>
             </li>
@@ -621,8 +633,9 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
               </dl>
               <h3>Services</h3>
               <ul className="bwb-sum-list">
-                {selectedServices.map((s) => <li key={s.id}><span>{s.name} <span className="bwb-help">· {minutes(s.durationMinutes)}</span></span><span>{s.mode === 'membership' ? 'Included in membership' : money(s.price)}</span></li>)}
+                {selectedServices.map((s) => <li key={s.id}><span>{s.name} <span className="bwb-help">· {minutes(s.durationMinutes)}</span></span><span>{s.mode === 'membership' ? 'Included in membership' : priceLabel(s)}</span></li>)}
               </ul>
+              {selectedServices.some((s) => s.serviceType === 'package') && <p className="bwb-help">Packages: this appointment is your first session. Book the remaining sessions with the salon.</p>}
               <div className="bwb-sum-row bwb-sum-total"><span>Estimated total</span><span>{money(total)}{includedCount ? ` + ${includedCount} included` : ''}</span></div>
               <h3>Contact</h3>
               <dl className="bwb-dl">
@@ -701,7 +714,7 @@ function ServiceGrid({ services, category, search, selected, onToggle, phone }: 
             {s.description && <span className="bwb-service-desc">{s.description}</span>}
             <span className="bwb-service-meta">
               <span>{minutes(s.durationMinutes)}</span>
-              <span className="bwb-price">{s.mode === 'membership' ? 'Included' : s.price === null && s.packagePrice !== null ? `${money(s.packagePrice)}${s.packageSessions ? ` · ${s.packageSessions} sessions` : ''}` : money(s.price)}</span>
+              <span className="bwb-price">{priceLabel(s)}</span>
             </span>
             {callOnly && <span><span className="bwb-badge call">{phone ? `Call ${phone} to book` : 'Call to book'}</span></span>}
           </button>
@@ -815,7 +828,7 @@ function Confirmation({ result, tz, business, heading }: { result: any; tz: stri
       </dl>
       <h3>Services</h3>
       <ul className="bwb-sum-list">
-        {result.services.map((s: any, i: number) => <li key={i}><span>{s.name}</span><span>{s.included ? 'Included in membership' : money(s.price)}</span></li>)}
+        {result.services.map((s: any, i: number) => <li key={i}><span>{s.name}{s.packageSessions ? <span className="bwb-help"> · package of {s.packageSessions} sessions (session 1)</span> : null}</span><span>{s.included ? 'Included in membership' : money(s.price)}</span></li>)}
       </ul>
       <div className="bwb-sum-row bwb-sum-total"><span>Estimated total</span><span>{money(result.estimatedTotal)}{result.includedCount ? ` + ${result.includedCount} included` : ''}</span></div>
       <p className="bwb-help">Payment is taken at the salon.</p>

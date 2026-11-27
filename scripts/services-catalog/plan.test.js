@@ -16,9 +16,8 @@ test('catalog: prices, durations and types follow the source rules', () => {
   const by = Object.fromEntries(catalog.SERVICES.map((s) => [s.key, s]));
   assert.equal(by['wax-full-body'].durationMinutes, 180);
   assert.equal(by['wax-full-body'].price, '280.00');
-  assert.equal(by['massage-sculpting'].price, null); // not specified, not $0
   assert.equal(by['membership-brazilian-take-it-all-off'].price, null); // membership-based
-  for (const k of ['package-brightening-4', 'package-body-sculpting-cavitation', 'package-bf-3-lash-lifts', 'package-bf-6-brazilian']) {
+  for (const k of ['massage-sculpting', 'package-brightening-4', 'package-body-sculpting-cavitation', 'package-bf-3-lash-lifts', 'package-bf-6-brazilian']) {
     assert.equal(by[k].serviceType, 'package');
     assert.equal(by[k].price, null, `${k}: package total is not a session price`);
     assert.ok(by[k].packagePrice);
@@ -30,7 +29,7 @@ test('catalog: prices, durations and types follow the source rules', () => {
     assert.ok(catalog.CATEGORIES.find((c) => c.key === s.category), s.key);
   }
   // Descriptions only where the source gave one.
-  assert.equal(catalog.SERVICES.filter((s) => s.description).length, 19);
+  assert.equal(catalog.SERVICES.filter((s) => s.description).length, 20);
 });
 
 const C = { CATEGORIES: catalog.CATEGORIES, SERVICES: catalog.SERVICES };
