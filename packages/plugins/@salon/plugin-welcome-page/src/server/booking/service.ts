@@ -167,7 +167,7 @@ export class BookingService {
     const categoryName = new Map(categories.map((c: any) => [String(c.id), c.name]));
     const services = (await this.repo('services').find({
       filter: { active: true },
-      fields: ['id', 'name', 'description', 'price', 'durationMinutes', 'serviceType', 'serviceCategoryId', 'availableDays', 'availableFrom', 'availableUntil', 'active'],
+      fields: ['id', 'name', 'description', 'price', 'packagePrice', 'packageSessions', 'durationMinutes', 'serviceType', 'serviceCategoryId', 'availableDays', 'availableFrom', 'availableUntil', 'active'],
       appends: ['listedInCategories'],
       sort: ['name'],
     })).map(plain);
@@ -187,6 +187,9 @@ export class BookingService {
         categoryIds: [...new Set(categoryIds)],
         durationMinutes: Number(s.durationMinutes) || null,
         price: mode === 'membership' ? null : (s.price === null || s.price === undefined ? null : Number(s.price)),
+        // Display only: shown when there is no regular price (packages). Booking always uses the regular price.
+        packagePrice: s.packagePrice === null || s.packagePrice === undefined || s.packagePrice === '' ? null : Number(s.packagePrice),
+        packageSessions: s.packageSessions ? Number(s.packageSessions) : null,
         serviceType: s.serviceType || 'service',
         mode, // bookable | membership | call
         skinRelevant: SKIN_CATEGORY.test(`${names} ${s.name}`),

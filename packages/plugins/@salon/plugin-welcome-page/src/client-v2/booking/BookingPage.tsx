@@ -14,7 +14,7 @@ import { bookingStyles } from './styles';
 
 type Service = {
   id: string; name: string; description: string; categoryId: string | null; categoryIds: string[]; durationMinutes: number | null;
-  price: number | null; serviceType: string; mode: 'bookable' | 'membership' | 'call'; skinRelevant: boolean;
+  price: number | null; packagePrice: number | null; packageSessions: number | null; serviceType: string; mode: 'bookable' | 'membership' | 'call'; skinRelevant: boolean;
   promo: { days: string[]; from: string | null; until: string | null } | null;
 };
 type Option = { value: string; label: string };
@@ -701,7 +701,7 @@ function ServiceGrid({ services, category, search, selected, onToggle, phone }: 
             {s.description && <span className="bwb-service-desc">{s.description}</span>}
             <span className="bwb-service-meta">
               <span>{minutes(s.durationMinutes)}</span>
-              <span className="bwb-price">{s.mode === 'membership' ? 'Included' : money(s.price)}</span>
+              <span className="bwb-price">{s.mode === 'membership' ? 'Included' : s.price === null && s.packagePrice !== null ? `${money(s.packagePrice)}${s.packageSessions ? ` · ${s.packageSessions} sessions` : ''}` : money(s.price)}</span>
             </span>
             {callOnly && <span><span className="bwb-badge call">{phone ? `Call ${phone} to book` : 'Call to book'}</span></span>}
           </button>
