@@ -153,3 +153,8 @@ export const bookingStyles = `
 }
 @media (prefers-reduced-motion: reduce) { .bwb-skel, .bwb-spinner { animation: none; } }
 `;
+
+export const dialogStyles = `
+.bwb-backdrop { position: fixed; inset: 0; background: rgba(43,29,26,.45); display: grid; place-items: center; padding: 16px; z-index: 50; }
+.bwb-dialog { background: #fff; border-radius: 18px; max-width: 520px; width: 100%; padding: 22px; max-height: calc(100vh - 32px); overflow: auto; box-shadow: 0 24px 60px -20px rgba(0,0,0,.45); }
+`;

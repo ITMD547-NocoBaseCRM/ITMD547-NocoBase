@@ -1,6 +1,7 @@
 import { Plugin } from '@nocobase/server';
 import sql from 'mssql';
 import { associationFieldGuard } from './association-field-guard';
+import { ensureChangeEventsTable, registerAppointmentChangeAcl, registerAppointmentChangeHooks } from './appointment-changes';
 import { currentRoles, financialGuard, isFinanciallyRestricted } from './financial-guard';
 import { staffWorkspaceResource } from './staff-workspace';
 
@@ -18,6 +19,9 @@ export class PluginCrmServer extends Plugin {
   async afterAdd() {}
 
   async beforeLoad() {
+    // Cancellations and reschedules: change history, and stopping / moving pending reminders (appointment-changes.ts).
+    registerAppointmentChangeHooks(this.app);
+
     // Keep a month/day sort key (MMDD) so the customer list can be ordered by
     // upcoming birthday regardless of birth year.
     this.db.on('customers.beforeSave', (model: any) => {
@@ -87,6 +91,8 @@ export class PluginCrmServer extends Plugin {
   }
 
   async load() {
+    registerAppointmentChangeAcl(this.app);
+    this.app.on('beforeStart', () => ensureChangeEventsTable(this.app));
     // RBAC: trim related records to the fields the current role may see on their own collection.
     this.app.dataSourceManager.use(associationFieldGuard(this.app), { tag: 'rbac-association-fields', after: 'acl' });
     // RBAC: no revenue or other financial data for Staff/Member, however it is requested (see financial-guard.ts).

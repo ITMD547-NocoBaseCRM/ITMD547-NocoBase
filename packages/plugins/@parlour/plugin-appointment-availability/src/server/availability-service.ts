@@ -474,10 +474,11 @@ export class AvailabilityService {
   /**
    * Bookable start times per business date for an appointment of `durationMinutes` with any of `staffIds`.
    * Uses shifts, schedule overrides, leave, existing (non-cancelled, non-no-show) appointments, business hours,
-   * service booking days, minimum notice, maximum advance and the buffer. Returns { 'YYYY-MM-DD': [{ startTime,
+   * service booking days, minimum notice, maximum advance and the buffer (`excludeAppointmentId`: the appointment
+   * being rescheduled does not block itself). Returns { 'YYYY-MM-DD': [{ startTime,
    * endTime, staffIds }] }; dates without a slot are omitted.
    */
-  async bookingAvailability(input: { serviceIds: unknown; staffIds: Array<number | string>; durationMinutes: number; from: string; to: string; now?: Date; rules?: BookingRules }) {
+  async bookingAvailability(input: { serviceIds: unknown; staffIds: Array<number | string>; durationMinutes: number; from: string; to: string; now?: Date; rules?: BookingRules; excludeAppointmentId?: number | string }) {
     const rules = input.rules || await this.bookingRules();
     const now = input.now || new Date();
     const tz = rules.timeZone;
@@ -506,10 +507,10 @@ export class AvailabilityService {
       const byStart = new Map<number, Array<number | string>>();
       for (const staffId of input.staffIds) {
         const ranges = this.ranges(snapshot, staffId, dayStart, dayEnd).map((r) => ({ start: r.start.getTime(), end: r.end.getTime() }));
-        const busy = this.bufferBusy(snapshot, staffId);
+        const busy = this.bufferBusy(snapshot, staffId, input.excludeAppointmentId);
         for (const startMs of candidateStarts({ open, close, ranges, durationMinutes: input.durationMinutes, intervalMinutes: rules.intervalMinutes, earliest })) {
           const endMs = startMs + input.durationMinutes * 60000;
-          if (this.unavailableReason(snapshot, staffId, new Date(startMs), new Date(endMs))) continue;
+          if (this.unavailableReason(snapshot, staffId, new Date(startMs), new Date(endMs), input.excludeAppointmentId)) continue;
           if (violatesBuffer(startMs, endMs, busy, rules.bufferMinutes)) continue;
           const list = byStart.get(startMs) || [];
           list.push(staffId);

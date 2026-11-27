@@ -760,36 +760,191 @@ ${options.policyText ? `<p style="font-size:13px;color:#5c4a45">${escapeHtml(opt
     return row;
   }
 
+  /** Hours before the start after which customers must call instead of changing online (default 24). */
+  private async cutoffHours() {
+    const n = Number((await this.settingsRow()).changeCutoffHours);
+    return Number.isInteger(n) && n >= 0 ? n : 24;
+  }
+
+  private async changeWindow(detail: any) {
+    const cutoff = await this.cutoffHours();
+    const start = detail.startTime ? new Date(detail.startTime).getTime() : 0;
+    const active = ['scheduled', 'confirmed'].includes(detail.status);
+    const upcoming = start > Date.now();
+    return { cutoff, active, upcoming, open: active && start - Date.now() >= cutoff * 3600 * 1000 };
+  }
+
+  private closedError(cutoff: number, phone: string) {
+    return new BookingError('closed', `Online changes close ${cutoff} hours before the appointment. Please call us${phone ? ` at ${phone}` : ''} to cancel or reschedule.`, 409);
+  }
+
   async manage(token: unknown) {
     const booking = await this.bookingByToken(token);
     const detail = await this.bookingDetail(booking);
-    const upcoming = detail.startTime ? new Date(detail.startTime).getTime() > Date.now() : false;
-    return { ...detail, canRequestChange: upcoming && ['scheduled', 'confirmed'].includes(detail.status) };
+    const w = await this.changeWindow(detail);
+    return { ...detail, canCancel: w.open, canReschedule: w.open, cutoffHours: w.cutoff, mustCall: w.active && w.upcoming && !w.open };
   }
 
-  async requestChange(token: unknown, kind: unknown, message: unknown) {
+  /** Cancel from the management link. Idempotent: a second request for a cancelled appointment changes nothing. */
+  async cancel(token: unknown, reason: unknown) {
     const booking = await this.bookingByToken(token);
-    if (kind !== 'cancel' && kind !== 'reschedule') throw new BookingError('kind', 'Choose cancel or reschedule.');
-    const text = typeof message === 'string' ? message.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, 1000) : '';
-    const detail = await this.bookingDetail(booking);
-    if (!detail.startTime || new Date(detail.startTime).getTime() <= Date.now() || !['scheduled', 'confirmed'].includes(detail.status)) {
-      throw new BookingError('closed', 'This appointment can no longer be changed online. Please call us.', 409);
+    const text = typeof reason === 'string' ? reason.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, 500) : '';
+    const before = await this.bookingDetail(booking);
+    if (before.status === 'cancelled') return { ...before, cancelled: true, alreadyCancelled: true };
+    const w = await this.changeWindow(before);
+    if (!w.open) throw this.closedError(w.cutoff, before.business.phone);
+    const transaction: any = await this.db.sequelize.transaction();
+    let already = false;
+    try {
+      transaction.__bwAppointmentChange = { source: 'customer_booking_page', actorLabel: 'Customer (online booking page)', reason: text || null };
+      const appointment = await this.db.getModel('appointments').findByPk(booking.appointmentId, { transaction });
+      if (!appointment) throw new BookingError('invalid_link', 'This booking could not be found. Please contact us.', 404);
+      await this.availability(transaction).lockStaff([appointment.get('staffId')]);
+      await appointment.reload({ transaction });
+      if (appointment.get('status') === 'cancelled') already = true;
+      else {
+        if (!['scheduled', 'confirmed'].includes(appointment.get('status'))) throw this.closedError(w.cutoff, before.business.phone);
+        // Only the status changes: customer, technician, services, payments and memberships stay linked.
+        await appointment.update({ status: 'cancelled' }, { transaction });
+        await this.db.getModel('onlineBookings').update({ status: 'cancelled' }, { where: { id: booking.id }, transaction });
+      }
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
     }
-    const repo = this.repo('onlineBookingRequests');
-    const open = plain(await repo.findOne({ filter: { bookingId: booking.id, status: 'open' } }));
-    if (open) await repo.update({ filterByTk: open.id, values: { kind, message: text } });
-    else await repo.create({ values: { bookingId: booking.id, appointmentId: booking.appointmentId, kind, message: text, status: 'open' } });
-    await this.repo('onlineBookings').update({ filterByTk: booking.id, values: { status: 'changeRequested' } });
+    if (!already) this.afterChange(booking, 'cancelled').catch((error) => this.app.logger.warn('online-booking: cancellation follow-up failed', { error: error instanceof Error ? error.message : 'unknown error' }));
+    const after = await this.bookingDetail({ ...booking, status: 'cancelled' });
+    return { ...after, cancelled: true, alreadyCancelled: already };
+  }
+
+  private async rescheduleContext(token: unknown) {
+    const booking = await this.bookingByToken(token);
+    const detail = await this.bookingDetail(booking);
+    const w = await this.changeWindow(detail);
+    if (!w.open) throw this.closedError(w.cutoff, detail.business.phone);
+    const appointment = plain(await this.repo('appointments').findOne({ filterByTk: booking.appointmentId, fields: ['id', 'staffId', 'startTime', 'endTime', 'status'] }));
+    const engine = this.availability();
+    const serviceIds = (await engine.appointmentServiceIds(booking.appointmentId)).map(String);
+    const durationMinutes = Math.round((new Date(appointment.endTime).getTime() - new Date(appointment.startTime).getTime()) / 60000);
+    if (!appointment.staffId || !(durationMinutes > 0)) throw new BookingError('closed', 'This appointment can only be changed by phone. Please call us.', 409);
+    return { booking, detail, appointment, serviceIds, durationMinutes };
+  }
+
+  /** Dates (month) or times (date) the appointment can move to: same technician, same services, same length. */
+  async rescheduleOptions(token: unknown, input: { month?: unknown; date?: unknown }) {
+    const { appointment, serviceIds, durationMinutes } = await this.rescheduleContext(token);
+    const { rules } = await this.businessToday();
+    const common = { serviceIds, staffIds: [appointment.staffId], durationMinutes, rules, excludeAppointmentId: appointment.id };
+    if (typeof input.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
+      const day = await this.availability().bookingAvailability({ ...common, from: input.date, to: input.date });
+      return { date: input.date, timeZone: rules.timeZone, slots: (day[input.date] || []).map((s: any) => ({ startTime: s.startTime, endTime: s.endTime })) };
+    }
+    const month = typeof input.month === 'string' && /^\d{4}-\d{2}$/.test(input.month) ? input.month : new Date().toISOString().slice(0, 7);
+    const [y, m] = month.split('-').map(Number);
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const days = await this.availability().bookingAvailability({ ...common, from: `${month}-01`, to: `${month}-${String(last).padStart(2, '0')}` });
+    return { month, timeZone: rules.timeZone, dates: Object.keys(days).sort() };
+  }
+
+  /** Move the appointment (same record) to a new time with the same technician. Idempotent for the same time. */
+  async reschedule(token: unknown, startTime: unknown) {
+    const { booking, appointment, serviceIds, durationMinutes } = await this.rescheduleContext(token);
+    const start = new Date(String(startTime || ''));
+    if (Number.isNaN(start.getTime())) throw new BookingError('time', 'Choose a new time.');
+    if (start.getTime() === new Date(appointment.startTime).getTime()) return { ...(await this.bookingDetail(booking)), rescheduled: true, unchanged: true };
+    const { rules } = await this.businessToday();
+    const transaction: any = await this.db.sequelize.transaction();
+    try {
+      transaction.__bwAppointmentChange = { source: 'customer_booking_page', actorLabel: 'Customer (online booking page)', reason: null };
+      const engine = this.availability(transaction);
+      await engine.lockStaff([appointment.staffId]);
+      const slot = await engine.assertBookingSlot({ staffId: appointment.staffId, startTime: start, durationMinutes, serviceIds, excludeAppointmentId: appointment.id, rules });
+      const model = await this.db.getModel('appointments').findByPk(appointment.id, { transaction });
+      if (!model || !['scheduled', 'confirmed'].includes(model.get('status'))) throw new BookingError('closed', 'This appointment can no longer be changed online. Please call us.', 409);
+      await model.update({ startTime: slot.startTime, endTime: slot.endTime }, { transaction });
+      await this.db.getModel('onlineBookings').update({ status: 'booked', manageTokenExpiresAt: new Date(slot.endTime.getTime() + 30 * 24 * 3600 * 1000) }, { where: { id: booking.id }, transaction });
+      await transaction.commit();
+    } catch (error: any) {
+      await transaction.rollback();
+      if (error?.name === 'AvailabilityError') throw new BookingError('slot_taken', 'Sorry, this time is no longer available. Please choose another time.', 409);
+      throw error;
+    }
+    this.afterChange(booking, 'rescheduled').catch((error) => this.app.logger.warn('online-booking: reschedule follow-up failed', { error: error instanceof Error ? error.message : 'unknown error' }));
+    return { ...(await this.bookingDetail(booking)), rescheduled: true };
+  }
+
+  /** E.164 for SMS (the CRM's SMS delivery expects it): US numbers get +1. */
+  private e164(phone: unknown): string | null {
+    const raw = String(phone || '').trim();
+    const digits = raw.replace(/\D/g, '');
+    if (raw.startsWith('+') && digits.length >= 8 && digits.length <= 15) return `+${digits}`;
+    if (digits.length === 10) return `+1${digits}`;
+    if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
+    return null;
+  }
+
+  /**
+   * After a committed cancellation or reschedule: once per change (compare-and-set on the history row), notify the
+   * front desk and the technician in the CRM, and send the customer a confirmation through the CRM's own message
+   * delivery (customerMessages → "Deliver customer messages" workflow), only on the channels they agreed to for
+   * appointment messages. A delivery failure is recorded on the message row; the change itself stands.
+   */
+  async afterChange(booking: any, action: 'cancelled' | 'rescheduled') {
+    const events = this.db.getModel('appointmentChangeEvents');
+    if (!events) return;
+    const event = await events.findOne({ where: { appointmentId: booking.appointmentId, action, notifiedAt: null }, order: [['createdAt', 'DESC']] });
+    if (!event) return;
+    const [won] = await events.update({ notifiedAt: new Date() }, { where: { id: event.get('id'), notifiedAt: null } });
+    if (!won) return;
+    const e = event.get({ plain: true });
+    const detail = await this.bookingDetail(booking);
     const options = await this.onlineOptions();
     const url = options.appointmentLink.replace('{id}', encodeURIComponent(String(booking.appointmentId)));
-    const when = this.formatWhen(detail.startTime, detail.timeZone);
-    await this.notify(
-      await this.frontDeskUserIds(),
-      kind === 'cancel' ? 'Online booking: cancellation request' : 'Online booking: reschedule request',
-      `${detail.customerName} asked to ${kind} ${detail.services.map((s: any) => s.name).join(', ')} on ${when} (Ref ${detail.reference}).${text ? ` Message: ${text}` : ''}`,
-      url,
-      `booking-request:${booking.id}:${Date.now()}`,
-    ).catch((error) => this.app.logger.warn('online-booking: request notification failed', { error: error instanceof Error ? error.message : 'unknown error' }));
-    return { received: true, kind };
+    const services = detail.services.map((s: any) => s.name).join(', ');
+    const oldWhen = this.formatWhen(e.previousStartTime ? new Date(e.previousStartTime).toISOString() : detail.startTime, detail.timeZone);
+    const newWhen = this.formatWhen(detail.startTime, detail.timeZone);
+    const reason = e.reason ? ` Reason: ${e.reason}` : '';
+    const source = 'Source: customer, online booking page.';
+    const tech = detail.technician || 'Unassigned';
+
+    const title = action === 'cancelled' ? 'Online appointment cancelled' : 'Online appointment rescheduled';
+    const desk = action === 'cancelled'
+      ? `${detail.customerName} cancelled ${services} on ${oldWhen} with ${tech} (Ref ${detail.reference}). ${source}${reason}`
+      : `${detail.customerName} moved ${services} with ${tech} from ${oldWhen} to ${newWhen} (Ref ${detail.reference}). ${source}`;
+    await this.notify(await this.frontDeskUserIds(), title, desk, url, `booking-${action}:${e.id}`);
+    const staff = booking.staffId ? plain(await this.repo('staff').findOne({ filterByTk: booking.staffId, fields: ['userId'] })) : null;
+    if (staff?.userId) {
+      const own = action === 'cancelled'
+        ? `${detail.customerName} cancelled ${services} on ${oldWhen}. The time is free again. Ref ${detail.reference}.`
+        : `${detail.customerName} moved ${services} from ${oldWhen} to ${newWhen}. Ref ${detail.reference}.`;
+      await this.notify([Number(staff.userId)], title, own, url, `booking-${action}-staff:${e.id}`);
+    }
+
+    const customer = plain(await this.repo('customers').findOne({ filterByTk: booking.customerId, fields: ['id', 'firstName', 'email', 'phone', 'emailTransactionalOptIn', 'smsTransactionalOptIn'] }));
+    if (!customer) return;
+    const first = customer.firstName || 'there';
+    const bookUrl = `${this.baseUrl()}/booking`;
+    const contact = [options.businessPhone, options.businessEmail, options.businessAddress].filter(Boolean).join(' · ');
+    const subject = action === 'cancelled'
+      ? `Your ${options.businessName} appointment is cancelled (${detail.reference})`
+      : `Your ${options.businessName} appointment has moved (${detail.reference})`;
+    const lines = action === 'cancelled'
+      ? [`Hi ${first},`, '', `Your appointment ${detail.reference} on ${oldWhen} (${services}) is cancelled.`, '', `Book another appointment: ${bookUrl}`]
+      : [`Hi ${first},`, '', `Your appointment ${detail.reference} (${services}) has moved to ${newWhen}, with ${tech}.`, `It was ${oldWhen}.`, '', 'You can manage it with the link in your original confirmation email.'];
+    const body = [...lines, ...(contact ? ['', contact] : []), '', options.businessName].join('\n');
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#2b1d1a;max-width:560px">${lines.map((l) => (l ? `<p>${escapeHtml(l).replace(/(https?:\/\/\S+)/g, '<a href="$1">$1</a>')}</p>` : '')).join('')}${contact ? `<p style="font-size:13px">${escapeHtml(contact)}</p>` : ''}<p>${escapeHtml(options.businessName)}</p></div>`;
+    const sms = action === 'cancelled'
+      ? `${options.businessName}: your appointment ${detail.reference} on ${oldWhen} is cancelled. Book again: ${bookUrl}`
+      : `${options.businessName}: your appointment ${detail.reference} has moved to ${newWhen}.`;
+    const messages = this.repo('customerMessages');
+    const email = normalizeEmail(customer.email);
+    if (customer.emailTransactionalOptIn === true && isValidEmail(email)) {
+      await messages.create({ values: { channel: 'email', recipient: email, subject, body, bodyHtml: html, status: 'queued', customerId: customer.id, batchKey: `booking-${action}:${e.id}` } });
+    }
+    const phone = this.e164(customer.phone);
+    if (customer.smsTransactionalOptIn === true && phone) {
+      await messages.create({ values: { channel: 'sms', recipient: phone, body: sms.slice(0, 320), status: 'queued', customerId: customer.id, batchKey: `booking-${action}:${e.id}` } });
+    }
   }
 }

@@ -20,6 +20,8 @@ export default defineCollection({
     { type: 'string', name: 'businessPhone' },
     { type: 'string', name: 'businessEmail' },
     { type: 'text', name: 'businessAddress' },
+    // Customers may cancel or reschedule online until this many hours before the appointment; later they must call.
+    { type: 'integer', name: 'changeCutoffHours', defaultValue: 24 },
     // Booking / cancellation policy shown before confirming. When set, customers must tick that they read it.
     { type: 'text', name: 'policyText' },
     // Link used in internal notifications; {id} is replaced by the appointment id.

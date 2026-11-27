@@ -1,6 +1,9 @@
 import { defineCollection } from '@nocobase/database';
 
-/** Cancel / reschedule requests sent from a booking's management link. The front desk acts on them in the CRM. */
+/**
+ * Cancel / reschedule requests from the first version of the management page (customers now cancel and reschedule
+ * directly). Kept so existing rows stay readable; nothing writes new rows.
+ */
 export default defineCollection({
   name: 'onlineBookingRequests',
   title: 'Online booking change requests',

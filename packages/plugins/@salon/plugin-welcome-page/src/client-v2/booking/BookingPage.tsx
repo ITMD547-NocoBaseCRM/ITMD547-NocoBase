@@ -724,7 +724,7 @@ function ServiceGrid({ services, category, search, selected, onToggle, phone }: 
   );
 }
 
-function Calendar({ month, today, lastDate, available, loading, selected, onMonth, onSelect }: { month: string; today: string; lastDate: string; available: string[]; loading: boolean; selected: string; onMonth: (m: string) => void; onSelect: (d: string) => void }) {
+export function Calendar({ month, today, lastDate, available, loading, selected, onMonth, onSelect }: { month: string; today: string; lastDate: string; available: string[]; loading: boolean; selected: string; onMonth: (m: string) => void; onSelect: (d: string) => void }) {
   const [y, m] = month.split('-').map(Number);
   const first = new Date(Date.UTC(y, m - 1, 1));
   const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -759,7 +759,7 @@ function Calendar({ month, today, lastDate, available, loading, selected, onMont
   );
 }
 
-function SlotGroups({ slots, tz, selected, onSelect, dateLabel }: { slots: Slot[]; tz: string; selected: Slot | null; onSelect: (s: Slot) => void; dateLabel: string }) {
+export function SlotGroups({ slots, tz, selected, onSelect, dateLabel }: { slots: Slot[]; tz: string; selected: Slot | null; onSelect: (s: Slot) => void; dateLabel: string }) {
   const groups: Array<{ label: string; items: Slot[] }> = [
     { label: 'Morning', items: slots.filter((s) => hourIn(s.startTime, tz) < 12) },
     { label: 'Afternoon', items: slots.filter((s) => hourIn(s.startTime, tz) >= 12 && hourIn(s.startTime, tz) < 17) },

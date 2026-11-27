@@ -41,7 +41,7 @@ To link from beautywithinchicago.com, use `https://<portal host>/booking`.
 |---|---|
 | Services no single technician can combine | Explain and ask to book separately |
 | What is bookable online | Regular services, priced promotions and packages (packages at their package price, as on beautywithinchicago.com/book-online; the appointment is the first session). The membership service only for a verified customer whose active membership includes it. Items with no price show "Call to book". |
-| Booking management link | View + request cancel/reschedule (front desk is notified and acts). No self-service changes, no invented deadlines or fees. |
+| Booking management link | View, **cancel** and **reschedule** directly (Phase 13), until 24 hours before the appointment (`changeCutoffHours`); after that the page asks the customer to call. No fees or refunds. |
 | Booking window | 2 h minimum notice, 60 days ahead, no buffer, 15-minute steps (editable, §6) |
 | Initial status of a new customer | `active` (the customers table has no default and no rule; this matches customers added at the desk) |
 
@@ -100,8 +100,10 @@ All actions are `POST /api/publicBooking:<action>` with a JSON body. Customer ve
 | `sendCode` | Email a 6-digit code to a returning customer. Same answer whether or not the email exists. | 5 (+3 per email) |
 | `verifyCode` | Code → 30-minute session + prefilled profile | 20 |
 | `book` | Create the booking | 10 |
-| `manage` | Booking summary for a management link | 60 |
-| `requestChange` | Cancel / reschedule request | 10 |
+| `manage` | Booking summary for a management link (`canCancel`, `canReschedule`, `cutoffHours`, `mustCall`) | 60 |
+| `cancel` | Cancel (optional reason). Idempotent. | 10 |
+| `rescheduleOptions` | Dates in a month / times on a date for the same technician, services and length | 60 |
+| `reschedule` | Move the appointment to a new time. Idempotent for the same time. | 10 |
 
 Responses never contain internal customer, staff or appointment ids, email/phone of staff, payments or totals
 spent. Errors are `{ error: { code, message, fields } }`.
@@ -160,6 +162,7 @@ edit it):
 | `sendConfirmationEmail` | true | Booking confirmation email |
 | `businessName`, `businessPhone`, `businessEmail`, `businessAddress` | BeautyWithin / empty | Shown on the page and in emails. Empty values are not shown. |
 | `policyText` | empty | Booking/cancellation policy. When set, it is shown on the review step and customers must tick that they read it. No policy is invented. |
+| `changeCutoffHours` | 24 | Customers may cancel or reschedule online until this many hours before the start |
 | `appointmentLink` | set to the Appointments → List View record popup | Link in internal notifications; `{id}` → appointment id |
 
 Business hours stay in System settings `bwBusinessHours` (shared with the CRM forms and workflow).
@@ -248,11 +251,96 @@ All test appointments were cancelled afterwards.
 
 ## 12. Known limitations
 
-- Self-service cancel/reschedule is a request; the front desk makes the change in the CRM.
+- Rescheduling online keeps the same technician; to change technician the customer calls.
 - Reminder rows are created for online bookings only. The reminder processor is email-only, so there are no SMS
-  reminders. If the front desk reschedules an online booking, its pending reminder rows keep the old times.
+  reminders.
+- SMS confirmations are queued through the CRM's message delivery, but no SMS gateway is configured yet (the
+  workflow's gateway URL is a placeholder), so SMS rows stay queued/failed until Twilio or a gateway is set up.
 - Membership usage limits (`includedQuantity`/`usagePeriod`) are not tracked anywhere in the CRM, so they are
   not enforced online; eligibility (active membership including the service) is.
 - Rate limits are in memory and per process: a multi-instance deployment needs a shared store.
 - No online payment. The structure leaves room for deposits later: an online booking is its own row, and no
   payment records are created.
+
+## 13. Cancellation and rescheduling (Phase 13)
+
+### Audit findings
+
+The Appointments table has no cancellation fields (no cancelled-at, reason, source, actor or previous status).
+Decision: **a separate, append-only history table**, `appointmentChangeEvents` (in `@parlour/plugin-crm`); the
+Appointments table is unchanged. It records every cancellation, reinstatement and reschedule, from the booking
+page or from the CRM:
+
+| Field | Meaning |
+|---|---|
+| `action` | cancelled / rescheduled / reinstated |
+| `source` | customer_booking_page, admin, manager, receptionist, staff, system |
+| `actorUserId`, `actorLabel` | CRM user (nickname), or "Customer (online booking page)" |
+| `reason` | Customer's optional reason |
+| `previousStatus` / `newStatus`, `previousStartTime` / `newStartTime` (+ end), `previousStaffId` / `newStaffId` | Before and after |
+| `notifiedAt` | Set once the notifications were sent (prevents duplicates) |
+
+Readable (list/get) by Admin, Manager and Receptionist; nobody can write it through the API; Staff get 403.
+
+### Customer cancellation (`/booking/manage`)
+
+1. "Cancel appointment" opens a confirmation dialog with the details and an optional reason.
+2. The server checks the management token, the status (scheduled or confirmed) and the 24-hour cutoff.
+3. In one transaction, with the technician's row locked:
+   - only `status` changes, to `cancelled` (the stored enum value);
+   - the record and its customer, technician, services, payments and membership links stay;
+   - the history row is written;
+   - pending reminder rows become `cancelled`.
+4. After commit (once per change, compare-and-set on `notifiedAt`):
+   - in-app notices to Admin, Manager and Receptionist (with source and reason) and to the technician (no prices,
+     no reason);
+   - the customer's confirmation is queued in **Messages** (`customerMessages`) and sent by the existing "Deliver
+     customer messages" workflow: email if `emailTransactionalOptIn`, SMS if `smsTransactionalOptIn`, neither
+     if neither (the page confirms on screen);
+   - it holds the first name, reference, date/time, services, a link to book again and the business contact, and
+     no skin profile.
+
+   A delivery failure stays on the message row (status/error, visible on the Messages page) and never undoes the
+   cancellation.
+5. Repeating the cancel returns `alreadyCancelled` with no new history row and no new notifications.
+
+The released time is immediately bookable again: cancelled appointments never block availability. Cancelled
+appointments are not visits (`visitCount` counts completed only), are not revenue, and never trigger review
+invitations or review reminders (those start only from completed appointments). Payments are untouched, and no
+refund or fee is applied.
+
+### Customer rescheduling
+
+- "Reschedule" shows a calendar and times for the **same technician, services and length**. The appointment
+  itself doesn't block its own new time.
+- Confirming updates the **same appointment** (no duplicate), inside a transaction with the technician locked.
+  The new time is checked with `assertBookingSlot`, and the CRM's own appointment validation runs too.
+- The old time is released, and pending reminders move to the new time. Front desk, technician and customer are
+  notified as for a cancellation.
+- A time taken in the meantime gives "no longer available".
+
+### CRM changes
+
+The history hook covers cancellations and reschedules made in the CRM by Admin, Manager or Receptionist
+(source = their role, actor = their user). It also stops or moves pending reminders for those. Staff still
+can't change appointments (403).
+
+### Live test results (2026-11-27)
+
+| Spec test | Result |
+|---|---|
+| 1–3 Customer cancels own appointment; status cancelled; record kept | Through the dialog: status `cancelled`, customer / technician / service line kept, calendar title struck through |
+| 4 Other / invalid link | 404; no change |
+| 5 Released slot | The cancelled time was offered again immediately |
+| 6–8 Email / SMS by consent | Customer with both consents: email row **sent**, SMS row queued (no SMS gateway configured) |
+| 9 Internal notifications | "Online appointment cancelled" to the front desk (source + reason); technician notice without prices |
+| 10 Duplicates | A second cancel returned `alreadyCancelled`; one history row, one set of notices |
+| 11 Reminders | All five pending reminders → cancelled |
+| 12–13 Reviews / activity | Not triggered (reviews only follow completed appointments); `visitCount` unchanged (0) |
+| 14 Staff | `appointments:update` 403; history table 403 |
+| 15 Delivery failure | SMS not delivered; the cancellation stands |
+| 16 Reschedule | Same appointment moved to the new time; old time free, new time taken; reminders recreated for the new time; same-time repeat = no change; moving onto a taken time = 409 |
+| Cutoff | Booking 19 h ahead: `mustCall`, cancel and reschedule refused (409) |
+| CRM cancellation | Admin cancel recorded with source `admin` and the user |
+
+All test appointments were cancelled afterwards.

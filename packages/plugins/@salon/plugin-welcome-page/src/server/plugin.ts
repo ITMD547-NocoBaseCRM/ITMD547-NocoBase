@@ -3,7 +3,7 @@ import { BookingError, BookingService } from './booking/service';
 import { FixedWindowLimiter } from './booking/rate-limit';
 
 const PUBLIC_RESOURCE = 'publicBooking';
-const PUBLIC_ACTIONS = ['catalog', 'options', 'dates', 'slots', 'sendCode', 'verifyCode', 'book', 'manage', 'requestChange'];
+const PUBLIC_ACTIONS = ['catalog', 'options', 'dates', 'slots', 'sendCode', 'verifyCode', 'book', 'manage', 'cancel', 'rescheduleOptions', 'reschedule'];
 const BOOKING_TABLES = ['onlineBookings', 'onlineBookingVerifications', 'onlineBookingRequests', 'onlineBookingSettings'];
 // Admin may edit the settings row; every other booking table is read-only for Admin and closed to everyone else.
 const ADMIN_EDITABLE: Record<string, string[]> = { onlineBookingSettings: ['list', 'get', 'update'] };
@@ -49,6 +49,19 @@ export class PluginWelcomePageServer extends Plugin {
         if (collection && !(await collection.existsInDb())) {
           await collection.sync();
           this.app.logger.info(`online-booking: created the ${name} table`);
+        } else if (name === 'onlineBookingSettings' && collection) {
+          // Settings gained a column (changeCutoffHours): add it when missing, without touching existing data.
+          try {
+            const qi = this.db.sequelize.getQueryInterface();
+            const table = collection.model.getTableName();
+            const columns = await qi.describeTable(table);
+            if (!columns.changeCutoffHours) {
+              await qi.addColumn(table, 'changeCutoffHours', { type: 'INTEGER', defaultValue: 24 });
+              this.app.logger.info('online-booking: added onlineBookingSettings.changeCutoffHours');
+            }
+          } catch (error) {
+            this.app.logger.warn('online-booking: could not add changeCutoffHours (24 hours is used)', { error: error instanceof Error ? error.message : String(error) });
+          }
         }
       }
       const settings = this.db.getRepository('onlineBookingSettings');
@@ -109,7 +122,9 @@ export class PluginWelcomePageServer extends Plugin {
         verifyCode: run('verify', (ctx) => this.booking.verifyCode(values(ctx).email, values(ctx).code)),
         book: run('book', (ctx) => this.booking.book({ ...values(ctx), sessionToken: session(ctx) })),
         manage: run('manage', (ctx) => this.booking.manage(ctx.get(TOKEN_HEADER))),
-        requestChange: run('change', (ctx) => this.booking.requestChange(ctx.get(TOKEN_HEADER), values(ctx).kind, values(ctx).message)),
+        cancel: run('change', (ctx) => this.booking.cancel(ctx.get(TOKEN_HEADER), values(ctx).reason)),
+        rescheduleOptions: run('manage', (ctx) => this.booking.rescheduleOptions(ctx.get(TOKEN_HEADER), pick(values(ctx), ['month', 'date']))),
+        reschedule: run('change', (ctx) => this.booking.reschedule(ctx.get(TOKEN_HEADER), values(ctx).startTime)),
       },
     });
     this.app.acl.allow(PUBLIC_RESOURCE, PUBLIC_ACTIONS, 'public');
