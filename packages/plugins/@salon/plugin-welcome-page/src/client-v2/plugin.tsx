@@ -5,8 +5,8 @@ import { Plugin } from '@nocobase/client-v2';
  * `/signin`. `router.add()` with the same name replaces that entry, so the welcome page takes over
  * `/` and NocoBase's redirect comes back as soon as this plugin is disabled.
  *
- * In this app's `legacy-default` entry mode this client serves `/v/`; it would serve `/` if the
- * entry mode is switched to `modern-default`.
+ * The public booking pages are registered here too. In this app's `legacy-default` entry mode this client serves
+ * `/v/` (so `/v/booking`); it would serve `/booking` if the entry mode is switched to `modern-default`.
  */
 export class PluginWelcomePageClientV2 extends Plugin {
   async load() {
@@ -16,6 +16,16 @@ export class PluginWelcomePageClientV2 extends Plugin {
       skipAuthCheck: true,
       componentLoader: () => import('./pages/WelcomeRouteV2'),
     });
+    this.router.add('online-booking', {
+      path: '/booking',
+      skipAuthCheck: true,
+      componentLoader: () => import('./pages/BookingRouteV2'),
+    } as any);
+    this.router.add('online-booking-manage', {
+      path: '/booking/manage',
+      skipAuthCheck: true,
+      componentLoader: () => import('./pages/ManageBookingRouteV2'),
+    } as any);
   }
 }
 

@@ -1,5 +1,6 @@
 import { Plugin } from '@nocobase/server';
 import { AvailabilityError, AvailabilityService } from './availability-service';
+import { readBookingRules } from './booking-rules';
 
 export class PluginAppointmentAvailabilityServer extends Plugin {
   private get availability() {
@@ -111,6 +112,8 @@ export class PluginAppointmentAvailabilityServer extends Plugin {
   }
 
   async load() {
+    // Shared with the public online-booking API (welcome-page plugin): one availability engine for every booking path.
+    (this.app as any).appointmentAvailability = { service: (transaction?: any) => new AvailabilityService(this.db, transaction), readBookingRules };
     // Native request-interception workflows run after parseVariables. Check saved
     // leave first, after ACL, so their generic "another shift" toast cannot mask it.
     this.app.resourceManager.use(async (ctx: any, next: any) => {
