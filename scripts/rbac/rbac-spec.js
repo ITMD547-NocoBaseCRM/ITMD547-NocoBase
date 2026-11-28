@@ -175,6 +175,7 @@ const ROLES = {
     menus: {
       include: [
         ['Beauty Within Portal', 'Dashboard'],
+        ['Beauty Within Portal', 'My Attendance'], // own clock-in/out, breaks, history, correction requests
         ['Beauty Within Portal', 'Customers'],
         ['Beauty Within Portal', 'Appointments'],
         ['Beauty Within Portal', 'Appointment services'],

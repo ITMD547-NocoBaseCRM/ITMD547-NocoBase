@@ -1,4 +1,8 @@
+import PluginWorkflowServer from '@nocobase/plugin-workflow';
 import { Plugin } from '@nocobase/server';
+import { ATTENDANCE_SCAN_INSTRUCTION, AttendanceScanInstruction } from './attendance/instruction';
+import { ensureAttendanceTables, registerAttendance } from './attendance/resource';
+import { AttendanceService } from './attendance/service';
 import fs from 'node:fs';
 import path from 'node:path';
 import sql from 'mssql';
@@ -18,6 +22,14 @@ const appointmentCalendarColor = (status: string, staffId: unknown) => {
 const strikeThrough = (value: string) => [...value].map((character) => character.trim() ? `${character}\u0336` : character).join('');
 
 export class PluginCrmServer extends Plugin {
+  private attendanceService?: AttendanceService;
+
+  /** Centralised attendance service (attendance/service.ts), created on first use. */
+  get attendance(): AttendanceService {
+    if (!this.attendanceService) this.attendanceService = new AttendanceService(this.app);
+    return this.attendanceService;
+  }
+
   async afterAdd() {}
 
   async beforeLoad() {
@@ -325,6 +337,12 @@ export class PluginCrmServer extends Plugin {
 
   async load() {
     registerAppointmentChangeAcl(this.app);
+    // Employee attendance: clock in/out, breaks, corrections, management (attendance/*).
+    registerAttendance(this.app, () => this.attendance);
+    this.app.on('beforeStart', () => ensureAttendanceTables(this.app));
+    const workflow: any = this.app.pm.get(PluginWorkflowServer as any);
+    if (workflow?.registerInstruction) workflow.registerInstruction(ATTENDANCE_SCAN_INSTRUCTION, new AttendanceScanInstruction(workflow, () => this.attendance));
+    else this.app.logger.warn('attendance: the Workflow plugin is not enabled; the missed-attendance check is unavailable.');
     this.app.on('beforeStart', () => ensureChangeEventsTable(this.app));
     // RBAC: trim related records to the fields the current role may see on their own collection.
     this.app.dataSourceManager.use(associationFieldGuard(this.app), { tag: 'rbac-association-fields', after: 'acl' });
