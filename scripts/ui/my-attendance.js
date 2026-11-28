@@ -1,9 +1,13 @@
-// BW-MY-ATTENDANCE v1 – "My Attendance": clock in/out, breaks, today's activity, history and correction requests.
+// BW-MY-ATTENDANCE v2 – "My Attendance": clock in/out, breaks, today's activity, history and correction requests.
 //
 // Runs in NocoBase's JS block runtime (My Workspace page and the My Attendance page). Everything goes through the
 // attendance API (@parlour/plugin-crm): the server resolves the employee from the signed-in user, stamps every
 // time with its own clock, and keeps the attendance state. Nothing here is the source of truth: the page only
 // shows what the server returns (so the state survives refreshes, closed browsers, other devices and sign-outs).
+//
+// On-site verification (v2): when the server says an action needs it (`me.verification`), the camera scanner from
+// the CRM plugin (window.__bwAttendance.openQrScanner) reads the kiosk QR code and the text is sent with the action.
+// The server validates the code and the studio network; this page cannot skip either check.
 
 const { React } = ctx.libs;
 const { Alert, Button, Empty, Input, Modal, Select, Space, Spin, Table, Tag, Typography, message } = ctx.libs.antd;
@@ -14,7 +18,22 @@ const call = async (action, data) => {
   const res = await ctx.api.request({ url: `attendance:${action}`, method: 'post', data: data || {}, skipNotify: true });
   return res && res.data && res.data.data;
 };
+const errCode = (e) => (e && e.response && e.response.data && e.response.data.errors && e.response.data.errors[0] && e.response.data.errors[0].code) || null;
 const errText = (e) => (e && e.response && e.response.data && e.response.data.errors && e.response.data.errors[0] && e.response.data.errors[0].message) || (e && e.message) || 'Something went wrong.';
+
+const VERIFY_ERRORS = ['qr_missing', 'qr_invalid', 'qr_expired', 'qr_used', 'kiosk_unavailable', 'network', 'network_unconfigured'];
+const ACTION_KEY = { clockIn: 'clock_in', clockOut: 'clock_out', startBreak: 'break_start', endBreak: 'break_end' };
+const ACTION_LABEL = { clockIn: 'clock in', clockOut: 'clock out', startBreak: 'start your break', endBreak: 'end your break' };
+
+/** Scans the kiosk code when the action needs it. Resolves {} (nothing needed), { qr } or null (cancelled / no scanner). */
+async function onsiteData(verification, action) {
+  const req = (verification && verification[ACTION_KEY[action]]) || {};
+  if (!req.qr) return {};
+  const scanner = window.__bwAttendance && window.__bwAttendance.openQrScanner;
+  if (!scanner) { message.error('The QR scanner is not available. Reload the page and try again.'); return null; }
+  const text = await scanner({ title: `Scan the kiosk code to ${ACTION_LABEL[action]}` });
+  return text ? { qr: text } : null;
+}
 
 const fmt = (tz, v, o) => (v ? new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: tz }, o)).format(new Date(v)) : '—');
 const tm = (tz, v) => fmt(tz, v, { hour: 'numeric', minute: '2-digit' });
@@ -152,6 +171,8 @@ function MyAttendance() {
   const [state, setState] = useState({ loading: true, data: null, error: null });
   const [busy, setBusy] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [verifyError, setVerifyError] = useState(null); // { action, data, okText, code, message }
+  const [correctOpen, setCorrectOpen] = useState(false);
   const load = useCallback(async () => {
     try { setState({ loading: false, data: await call('me'), error: null }); }
     catch (e) { setState({ loading: false, data: null, error: errText(e) }); }
@@ -167,13 +188,22 @@ function MyAttendance() {
     if (busy) return;
     setBusy(true);
     try {
-      const next = await call(action, data);
+      const extra = await onsiteData(d.verification, action);
+      if (extra === null) return;
+      const next = await call(action, Object.assign({}, data || {}, extra));
+      setVerifyError(null);
       setState({ loading: false, data: next, error: null });
       setRefreshKey((k) => k + 1);
       if (next && next.already) message.info('Already done — showing your current status.');
       else if (okText) message.success(okText);
-    } catch (e) { message.error(errText(e)); load(); } finally { setBusy(false); }
+    } catch (e) {
+      const code = errCode(e);
+      if (VERIFY_ERRORS.includes(code)) setVerifyError({ action, data, okText, code, message: errText(e) });
+      else message.error(errText(e));
+      load();
+    } finally { setBusy(false); }
   };
+  const needs = (action) => (d.verification && d.verification[ACTION_KEY[action]]) || {};
   const clockOut = async () => {
     let upcoming = [];
     try { upcoming = ((await call('clockOutCheck')) || {}).upcomingAppointments || []; } catch (e) { /* the warning is best-effort */ }
@@ -195,6 +225,10 @@ function MyAttendance() {
   const breakSec = c ? c.breaks.reduce((a, b) => a + ((b.endedAt ? new Date(b.endedAt).getTime() : now()) - new Date(b.startedAt).getTime()), 0) / 1000 : (d.totals.breakMinutes || 0) * 60;
   const last = c || d.sessions[d.sessions.length - 1] || null;
   const shift = d.shifts[0] || null;
+  const nextActions = d.status === 'clocked_out' ? ['clockIn'] : d.status === 'on_break' ? ['endBreak', 'clockOut'] : ['startBreak', 'clockOut'];
+  const verifyHint = nextActions.some((a) => needs(a).qr)
+    ? 'Scan the QR code on the studio kiosk when you ' + nextActions.filter((a) => needs(a).qr).map((a) => ACTION_LABEL[a]).join(' or ') + '.'
+    : nextActions.some((a) => needs(a).network) ? 'Be connected to the studio Wi-Fi to ' + nextActions.filter((a) => needs(a).network).map((a) => ACTION_LABEL[a]).join(' or ') + '.' : null;
   const actions = d.status === 'clocked_out'
     ? [h(Button, { key: 'in', type: 'primary', size: 'large', loading: busy, onClick: () => act('clockIn', null, 'Clocked in.') }, 'Clock in')]
     : d.status === 'on_break'
@@ -214,13 +248,25 @@ function MyAttendance() {
         h('div', { className: 'bw-att-kpi' }, h('div', { className: 'v' }, last && last.clockOutAt ? tm(tz, last.clockOutAt) : '—'), h('div', { className: 'l' }, 'Clocked out')),
         h('div', { className: 'bw-att-kpi' }, h('div', { className: 'v' }, hm(breakSec / 60)), h('div', { className: 'l' }, d.activeBreak ? 'On break now' : 'Breaks')),
         h('div', { className: 'bw-att-kpi' }, h('div', { className: 'v' }, last && last.indicators.late ? h(Tag, { color: 'orange' }, `Late ${last.lateMinutes}m`) : last && last.indicators.unscheduled ? h(Tag, { color: 'purple' }, 'Unscheduled') : last ? h(Tag, { color: 'green' }, 'On time') : '—'), h('div', { className: 'l' }, 'Arrival'))),
+      verifyError ? h(Alert, {
+        type: 'error', showIcon: true, style: { marginTop: 12 }, role: 'alert',
+        message: verifyError.message,
+        description: h(Space, { wrap: true, style: { marginTop: 6 } },
+          ['network', 'network_unconfigured', 'kiosk_unavailable'].includes(verifyError.code) ? null
+            : h(Button, { type: 'primary', onClick: () => act(verifyError.action, verifyError.data, verifyError.okText) }, 'Scan again'),
+          ['network', 'network_unconfigured'].includes(verifyError.code) ? h(Button, { onClick: () => act(verifyError.action, verifyError.data, verifyError.okText) }, 'Try again') : null,
+          h(Button, { type: 'link', onClick: () => setCorrectOpen(true) }, "Can't verify? Request a correction"),
+          h(Button, { type: 'text', onClick: () => setVerifyError(null) }, 'Dismiss')),
+      }) : null,
       h('div', { className: 'bw-att-actions' }, actions),
+      verifyHint ? h('div', { className: 'bw-att-sub', style: { marginTop: 8 } }, verifyHint) : null,
       d.sessions.length ? h('div', { style: { marginTop: 14 } }, h(Typography.Text, { strong: true }, "Today's activity"),
         d.sessions.map((s) => h('div', { key: s.id, className: 'bw-att-row' },
           h('div', { style: { minWidth: 120, fontWeight: 600 } }, `${tm(tz, s.clockInAt)} – ${s.clockOutAt ? tm(tz, s.clockOutAt) : 'now'}`),
           h('div', { style: { flex: 1, minWidth: 0 } }, h(Space, { size: 2, wrap: true }, statusTag(s.status), indicatorTags(s.indicators)),
             s.breaks.length ? h('div', { className: 'bw-att-sub' }, 'Breaks: ', s.breaks.map((b) => `${tm(tz, b.startedAt)}–${b.endedAt ? tm(tz, b.endedAt) : 'now'}`).join(', ')) : null)))) : null),
-    h(History, { tz, refreshKey }));
+    h(History, { tz, refreshKey }),
+    h(CorrectionModal, { open: correctOpen, session: d.current || null, tz, onClose: () => setCorrectOpen(false), onDone: () => { setCorrectOpen(false); setVerifyError(null); setRefreshKey((k) => k + 1); } }));
 }
 
 ctx.render(h(MyAttendance));

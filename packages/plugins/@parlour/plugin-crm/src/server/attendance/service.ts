@@ -5,6 +5,7 @@ import {
   AttendanceSettings, MINUTE, addDays, arrival, atBusinessTime, attendanceStats, departure, extraMinutes, localDate,
   periodDates, pickShift, readSettings, sessionMetrics, toCsv, toMinutes,
 } from './core';
+import { OnsiteVerification } from './onsite';
 import { AttendanceAction, AttendanceError, AttendanceVerifier } from './verification';
 
 /**
@@ -37,8 +38,13 @@ type Identity = { user: { id: any; label: string }; roles: string[]; staff: any;
 
 export class AttendanceService {
   readonly verifier = new AttendanceVerifier();
+  readonly onsite: OnsiteVerification;
 
-  constructor(private readonly app: Application) {}
+  constructor(private readonly app: Application) {
+    this.onsite = new OnsiteVerification(app, () => this);
+    // On-site verification (kiosk QR code and/or studio network) for clock and break actions, per the settings.
+    this.verifier.registerCheck('onsite', this.onsite.check);
+  }
 
   private get db(): any {
     return this.app.db;
@@ -104,7 +110,8 @@ export class AttendanceService {
     const user = u ? { id: u.id, label: u.nickname || u.username || u.email || `User ${u.id}` } : null;
     const staff = user ? plain(await this.repo('staff').findOne({ filter: { userId: user.id }, fields: ['id', 'firstName', 'lastName', 'active', 'userId'] })) : null;
     const roles = this.rolesOf(ctx);
-    const evidence = await this.verifier.verify({ action, user, roles, staff, request: { ip: ctx.request?.ip, headers: ctx.request?.headers } });
+    const body = { ...(ctx.action?.params || {}), ...(ctx.action?.params?.values || {}) };
+    const evidence = await this.verifier.verify({ action, user, roles, staff, request: { ip: this.onsite.clientIp(ctx) || undefined, headers: ctx.request?.headers, body } });
     return { user: user as any, roles, staff, evidence };
   }
 
@@ -176,7 +183,7 @@ export class AttendanceService {
 
   async me(ctx: any) {
     const id = await this.identity(ctx, 'view');
-    return { ...(await this.stateFor(id.staff)), canManage: this.isManager(ctx) };
+    return { ...(await this.stateFor(id.staff)), canManage: this.isManager(ctx), verification: await this.onsite.requirements() };
   }
 
   // ------------------------------------------------------------------ clock in / out
@@ -213,6 +220,7 @@ export class AttendanceService {
       });
       // Back for the same shift: an earlier session of it was not an early departure after all.
       if (earlier.length) await this.model('employeeAttendance').update({ isEarlyDeparture: false, earlyDepartureMinutes: 0 }, { where: { shiftId: shift.id }, transaction });
+      await this.onsite.record(id.evidence, staffId, 'clock_in', created.get('id'), transaction, id.user);
       await this.event({ attendanceId: created.get('id'), staffId, action: 'clock_in', actorUserId: id.user.id, actorLabel: id.user.label, after: { clockInAt: now, shiftId: shift?.id ?? null, ...arr } }, transaction);
       await transaction.commit();
     } catch (error: any) {
@@ -241,7 +249,8 @@ export class AttendanceService {
   }
 
   async clockOutCheck(ctx: any) {
-    const id = await this.identity(ctx, 'clock_out');
+    // A read before the clock-out confirmation: no QR code is consumed here.
+    const id = await this.identity(ctx, 'view');
     return { upcomingAppointments: await this.upcomingAppointments(id.staff.id) };
   }
 
@@ -268,6 +277,7 @@ export class AttendanceService {
       }
       const values = await this.closeValues(a, now, settings, transaction);
       await open.update({ ...values, clockOutAt: now, status: 'clocked_out', openKey: null }, { transaction });
+      await this.onsite.record(id.evidence, staffId, 'clock_out', a.id, transaction, id.user);
       await this.event({ attendanceId: a.id, staffId, action: 'clock_out', actorUserId: id.user.id, actorLabel: id.user.label, after: { clockOutAt: now, ...values } }, transaction);
       await transaction.commit();
       closedId = String(a.id);
@@ -316,6 +326,7 @@ export class AttendanceService {
       const now = new Date();
       await this.repo('employeeAttendanceBreaks').create({ values: { attendanceId: open.get('id'), staffId: id.staff.id, startedAt: now, breakType: 'break', openKey: String(open.get('id')) }, transaction });
       await open.update({ status: 'on_break' }, { transaction });
+      await this.onsite.record(id.evidence, id.staff.id, 'break_start', open.get('id'), transaction, id.user);
       await this.event({ attendanceId: open.get('id'), staffId: id.staff.id, action: 'break_start', actorUserId: id.user.id, actorLabel: id.user.label, after: { startedAt: now } }, transaction);
       await transaction.commit();
     } catch (error: any) {
@@ -340,6 +351,7 @@ export class AttendanceService {
       const now = new Date();
       await active.update({ endedAt: now, openKey: null, durationMinutes: toMinutes(now.getTime() - new Date(active.get('startedAt')).getTime()) }, { transaction });
       await open.update({ status: open.get('missedClockOut') ? 'incomplete' : 'clocked_in' }, { transaction });
+      await this.onsite.record(id.evidence, id.staff.id, 'break_end', open.get('id'), transaction, id.user);
       await this.event({ attendanceId: open.get('id'), staffId: id.staff.id, action: 'break_end', actorUserId: id.user.id, actorLabel: id.user.label, after: { endedAt: now } }, transaction);
       await transaction.commit();
     } catch (error) {
@@ -722,7 +734,7 @@ export class AttendanceService {
 
   // ------------------------------------------------------------------ notifications
 
-  private async managerUserIds(): Promise<number[]> {
+  async managerUserIds(): Promise<number[]> {
     const rows = await this.repo('rolesUsers').find({ filter: { roleName: { $in: ['admin', 'manager'] } } });
     const ids: number[] = rows.map((r: any) => Number(r.get('userId'))).filter((n: number) => Number.isFinite(n));
     return [...new Set(ids)];
@@ -858,6 +870,8 @@ export class AttendanceService {
       await this.notify(managers, 'Missed clock-out', `${name(staff)} is still clocked in since ${await this.fmt(a.clockInAt)}${a.scheduledEndAt ? ` (shift ended ${await this.fmt(a.scheduledEndAt)})` : ''}. The session stays open until they clock out or it is corrected.`, settings.managementLink, `att-mco:${a.id}`).catch(() => undefined);
       if (staff?.userId) await this.notify([Number(staff.userId)], 'Still clocked in', `You are still clocked in since ${await this.fmt(a.clockInAt)}. Clock out, or request a correction with the time you finished.`, settings.employeeLink, `att-mco-emp:${a.id}`).catch(() => undefined);
     }
-    return counts;
+    // On-site verification upkeep: expired codes, log retention, offline kiosk notices.
+    const onsite = await this.onsite.maintain(now).catch((e: any) => ({ error: e?.message || 'failed' }));
+    return { ...counts, onsite };
   }
 }

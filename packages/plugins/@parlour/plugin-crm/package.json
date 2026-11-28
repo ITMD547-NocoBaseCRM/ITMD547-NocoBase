@@ -13,5 +13,8 @@
     "@nocobase/plugin-workflow": "2.x",
     "@nocobase/plugin-notification-manager": "2.x",
     "@nocobase/database": "2.x"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0"
   }
 }

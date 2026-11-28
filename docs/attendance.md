@@ -2,7 +2,7 @@
 
 Employees clock in and out, take breaks and see their history in the CRM, signed in with their own account.
 Admin and Manager review attendance, approve corrections and set the attendance policy. Physical verification
-(QR codes, kiosks, studio network, GPS) is **not** part of this phase; the code leaves a place for it (§9).
+(rotating kiosk QR codes and the studio network) is described in [attendance-onsite.md](attendance-onsite.md); GPS is out of scope.
 
 | Where | Who |
 |---|---|
@@ -151,7 +151,10 @@ Appointment, revenue, skill-demand and review statistics are unchanged; Staff st
 | Correction approved / rejected | | ✓ |
 | Routine clock-in/out | only if turned on | |
 
-## 9. Future physical verification
+## 9. Physical verification
+
+Implemented for kiosk QR codes and the studio network: see [attendance-onsite.md](attendance-onsite.md). It is the `onsite` check below.
+
 
 `attendance/verification.ts` runs before every action. Today it checks: signed in → role allowed → linked employee →
 active employee. The state check runs inside the transaction.
