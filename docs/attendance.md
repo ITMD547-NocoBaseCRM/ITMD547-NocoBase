@@ -216,7 +216,7 @@ Not run end to end here, but covered by unit tests or by design:
 - Receptionist self-service (the test receptionist account has no linked employee: its `me` is refused with "not
   linked", and management actions return 403).
 
-The scheduled check is reported in the commit/summary. The test sessions remain in the table as Grace Kim's
+Scheduled check (13, 24): an unscheduled session opened at 7:45 PM was flagged at the 8:00 PM run (closing time 7 PM + 60 min). The session became `incomplete`, one `missed_clock_out` audit event was written, and a single "Missed clock-out" notice went to Admin/Manager and the employee. Clocking out afterwards closed it and kept the indicator. The test sessions remain in the table as Grace Kim's
 (unscheduled, short) and are marked by their times on 2026-11-27.
 
 ## 12. Known limitations
