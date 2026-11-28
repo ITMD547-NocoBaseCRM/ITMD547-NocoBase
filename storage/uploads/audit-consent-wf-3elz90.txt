@@ -1,0 +1,400 @@
+## Consent history: apply to customer {"mode":1,"appends":[],"collection":"communication_consent_events"}
+### query Current customer
+{
+ "collection": "customers",
+ "multiple": false,
+ "failOnEmpty": true,
+ "params": {
+  "filter": {
+   "id": {
+    "$eq": "{{$context.data.customerId}}"
+   }
+  },
+  "appends": []
+ }
+}
+### script Work out new preferences
+// BW-CONSENT-APPLY v1 – turns one consent event into the customer's current preferences.
+// Only the channel(s) and purpose(s) named by the event change; every other preference keeps its value.
+// Arguments: event (the new consent event), customer (current customer record).
+const e = event || {};
+const c = customer || {};
+const F = {
+  email: { marketing: ['emailMarketingOptIn', 'emailMarketingOptInAt'], transactional: ['emailTransactionalOptIn', 'emailTransactionalOptInAt'] },
+  sms: { marketing: ['smsMarketingOptIn', 'smsMarketingOptInAt'], transactional: ['smsTransactionalOptIn', 'smsTransactionalOptInAt'] },
+};
+const out = {};
+for (const ch of ['email', 'sms']) for (const pu of ['marketing', 'transactional']) { const [flag, at] = F[ch][pu]; out[flag] = c[flag] === true; out[at] = c[at] || null; }
+const when = e.recordedAt || e.createdAt || new Date().toISOString();
+const channels = e.channel === 'all' ? ['email', 'sms'] : [e.channel];
+const purposes = e.purpose === 'all' ? ['marketing', 'transactional'] : [e.purpose];
+for (const ch of channels) for (const pu of purposes) {
+  if (!F[ch] || !F[ch][pu]) continue;
+  const [flag, at] = F[ch][pu];
+  if (e.action === 'granted') { out[flag] = true; out[at] = when; }
+  if (e.action === 'withdrawn') { out[flag] = false; out[at] = null; }
+}
+out.recordedAt = when;
+out.suppress = e.action === 'withdrawn';
+out.reason = e.consentSource === 'unsubscribe_link' ? 'unsubscribe' : e.consentSource === 'stop_keyword' ? 'stop_keyword' : e.consentSource === 'staff' ? 'staff_recorded' : 'withdrawn';
+return out;
+### update Update customer preferences
+{
+ "collection": "customers",
+ "params": {
+  "filter": {
+   "id": {
+    "$eq": "{{$context.data.customerId}}"
+   }
+  },
+  "values": {
+   "emailMarketingOptIn": "{{$jobsMapByNodeKey.dyopns9tfpe.emailMarketingOptIn}}",
+   "emailMarketingOptInAt": "{{$jobsMapByNodeKey.dyopns9tfpe.emailMarketingOptInAt}}",
+   "emailTransactionalOptIn": "{{$jobsMapByNodeKey.dyopns9tfpe.emailTransactionalOptIn}}",
+   "emailTransactionalOptInAt": "{{$jobsMapByNodeKey.dyopns9tfpe.emailTransactionalOptInAt}}",
+   "smsMarketingOptIn": "{{$jobsMapByNodeKey.dyopns9tfpe.smsMarketingOptIn}}",
+   "smsMarketingOptInAt": "{{$jobsMapByNodeKey.dyopns9tfpe.smsMarketingOptInAt}}",
+   "smsTransactionalOptIn": "{{$jobsMapByNodeKey.dyopns9tfpe.smsTransactionalOptIn}}",
+   "smsTransactionalOptInAt": "{{$jobsMapByNodeKey.dyopns9tfpe.smsTransactionalOptInAt}}"
+  }
+ }
+}
+### update Stamp the event time
+{
+ "collection": "communication_consent_events",
+ "params": {
+  "filter": {
+   "$and": [
+    {
+     "id": {
+      "$eq": "{{$context.data.id}}"
+     }
+    },
+    {
+     "recordedAt": {
+      "$empty": true
+     }
+    }
+   ]
+  },
+  "values": {
+   "recordedAt": "{{$jobsMapByNodeKey.dyopns9tfpe.recordedAt}}"
+  }
+ }
+}
+### condition Opt-out?
+{
+ "rejectOnFalse": false,
+ "engine": "basic",
+ "calculation": {
+  "group": {
+   "type": "and",
+   "calculations": [
+    {
+     "calculator": "equal",
+     "operands": [
+      "{{$jobsMapByNodeKey.dyopns9tfpe.suppress}}",
+      true
+     ]
+    }
+   ]
+  }
+ }
+}
+### create Record suppression
+{
+ "collection": "communication_suppressions",
+ "params": {
+  "values": {
+   "customerId": "{{$context.data.customerId}}",
+   "channel": "{{$context.data.channel}}",
+   "purpose": "{{$context.data.purpose}}",
+   "reason": "{{$jobsMapByNodeKey.dyopns9tfpe.reason}}",
+   "active": true,
+   "consentEventId": "{{$context.data.id}}",
+   "notes": "Recorded from consent event"
+  }
+ }
+}
+
+## Customers: normalize email {"mode":3,"appends":[],"changed":["email"],"collection":"customers"}
+### script Normalize
+// BW-EMAIL-NORMALIZE v1 – trims and lowercases a customer's email; empty becomes null.
+const raw = email === undefined || email === null ? null : String(email);
+const norm = raw === null ? null : raw.trim().toLowerCase() || null;
+return { email: norm, changed: norm !== raw };
+### condition Changed?
+{
+ "rejectOnFalse": false,
+ "engine": "basic",
+ "calculation": {
+  "group": {
+   "type": "and",
+   "calculations": [
+    {
+     "calculator": "equal",
+     "operands": [
+      "{{$jobsMapByNodeKey.i18jcfnaet9.changed}}",
+      true
+     ]
+    }
+   ]
+  }
+ }
+}
+### update Save normalized email
+{
+ "collection": "customers",
+ "params": {
+  "filter": {
+   "id": {
+    "$eq": "{{$context.data.id}}"
+   }
+  },
+  "values": {
+   "email": "{{$jobsMapByNodeKey.i18jcfnaet9.email}}"
+  }
+ }
+}
+
+## Customers: protect consent fields and check email {"global":true,"actions":["create","update"],"collection":"customers"}
+### script Check request
+// BW-CUSTOMER-GUARD v2 – customers create/update.
+// Consent preferences change only through consent events; emails must be valid and unique (case-insensitive).
+// Arguments: values (request values), filterByTk (customer id on update), current (stored customer on update).
+// v2: edit forms send every field back, so on update a preference is refused only when its value differs.
+const v = values || {};
+const fail = (message) => ({ ok: false, message, email: '', excludeId: '0' });
+const FLAGS = ['emailMarketingOptIn', 'emailTransactionalOptIn', 'smsMarketingOptIn', 'smsTransactionalOptIn'];
+const TIMES = ['emailMarketingOptInAt', 'emailTransactionalOptInAt', 'smsMarketingOptInAt', 'smsTransactionalOptInAt'];
+const isUpdate = filterByTk !== undefined && filterByTk !== null && filterByTk !== '';
+const cur = current || {};
+const sameTime = (a, b) => { const ea = a === undefined || a === null || a === ''; const eb = b === undefined || b === null || b === ''; if (ea || eb) return ea && eb; return Date.parse(a) === Date.parse(b); };
+for (const k of FLAGS) {
+  if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+  const want = v[k] === true;
+  const have = isUpdate ? cur[k] === true : false;
+  if (want !== have) return fail('Communication preferences can only be changed by recording consent in Communication Preferences.');
+}
+for (const k of TIMES) {
+  if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+  if (!sameTime(v[k], isUpdate ? cur[k] : null)) return fail('Communication preferences can only be changed by recording consent in Communication Preferences.');
+}
+let email = '';
+if (Object.prototype.hasOwnProperty.call(v, 'email') && v.email !== null && v.email !== undefined) {
+  email = String(v.email).trim().toLowerCase();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('Enter a valid email address, for example name@example.com.');
+}
+return { ok: true, email, excludeId: isUpdate ? String(filterByTk) : '0' };
+### end Stop request
+{
+ "endStatus": -1
+}
+### response-message Explain
+{
+ "message": "{{$jobsMapByNodeKey.88zo11pl6yf.message}}"
+}
+### condition Allowed?
+{
+ "rejectOnFalse": false,
+ "engine": "basic",
+ "calculation": {
+  "group": {
+   "type": "and",
+   "calculations": [
+    {
+     "calculator": "equal",
+     "operands": [
+      "{{$jobsMapByNodeKey.88zo11pl6yf.ok}}",
+      true
+     ]
+    }
+   ]
+  }
+ }
+}
+### condition Email free?
+{
+ "rejectOnFalse": false,
+ "engine": "basic",
+ "calculation": {
+  "group": {
+   "type": "or",
+   "calculations": [
+    {
+     "calculator": "equal",
+     "operands": [
+      "{{$jobsMapByNodeKey.630ui7fn34e.id}}",
+      null
+     ]
+    },
+    {
+     "calculator": "equal",
+     "operands": [
+      "{{$jobsMapByNodeKey.88zo11pl6yf.email}}",
+      ""
+     ]
+    }
+   ]
+  }
+ }
+}
+### query Same email on another customer
+{
+ "collection": "customers",
+ "multiple": false,
+ "failOnEmpty": false,
+ "params": {
+  "filter": {
+   "$and": [
+    {
+     "email": {
+      "$eq": "{{$jobsMapByNodeKey.88zo11pl6yf.email}}"
+     }
+    },
+    {
+     "id": {
+      "$ne": "{{$jobsMapByNodeKey.88zo11pl6yf.excludeId}}"
+     }
+    }
+   ]
+  }
+ }
+}
+### end Stop request
+{
+ "endStatus": -1
+}
+### response-message Explain
+{
+ "message": "Another customer already uses this email address. Open that customer instead of creating a duplicate."
+}
+### query Current customer
+{
+ "collection": "customers",
+ "multiple": false,
+ "failOnEmpty": false,
+ "params": {
+  "filter": {
+   "id": {
+    "$eq": "{{$context.params.filterByTk}}"
+   }
+  },
+  "appends": []
+ }
+}
+
+## Consent history: validate new events {"global":true,"actions":["create"],"collection":"communication_consent_events"}
+### query Find customer
+{
+ "collection": "customers",
+ "multiple": false,
+ "failOnEmpty": false,
+ "params": {
+  "filter": {
+   "$or": [
+    {
+     "id": {
+      "$eq": "{{$context.params.values.customerId}}"
+     }
+    },
+    {
+     "id": {
+      "$eq": "{{$context.params.values.customer.id}}"
+     }
+    }
+   ]
+  },
+  "appends": []
+ }
+}
+### query Find active suppressions
+{
+ "collection": "communication_suppressions",
+ "multiple": true,
+ "failOnEmpty": false,
+ "params": {
+  "filter": {
+   "$and": [
+    {
+     "active": {
+      "$ne": false
+     }
+    },
+    {
+     "$or": [
+      {
+       "customerId": {
+        "$eq": "{{$context.params.values.customerId}}"
+       }
+      },
+      {
+       "customerId": {
+        "$eq": "{{$context.params.values.customer.id}}"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "pageSize": 100
+ }
+}
+### condition Allowed?
+{
+ "rejectOnFalse": false,
+ "engine": "basic",
+ "calculation": {
+  "group": {
+   "type": "and",
+   "calculations": [
+    {
+     "calculator": "equal",
+     "operands": [
+      "{{$jobsMapByNodeKey.fdsgtgebbel.ok}}",
+      true
+     ]
+    }
+   ]
+  }
+ }
+}
+### script Check consent rules
+// BW-CONSENT-GUARD v1 – server-side validation for new communication consent events.
+// Arguments: values (request values), roleName (role used for the request), customer (the customer, if found),
+//            suppressions (active suppressions for that customer).
+const v = values || {};
+const fail = (message) => ({ ok: false, message });
+const CHANNELS = ['email', 'sms', 'all'];
+const PURPOSES = ['marketing', 'transactional', 'all'];
+const SOURCES = ['form', 'customer_request', 'staff', 'import', 'provider', 'unsubscribe_link', 'stop_keyword', 'system'];
+const GRANT_SOURCES = ['form', 'customer_request', 'import', 'provider'];
+const GRANT_ROLES = ['root', 'admin', 'manager', 'receptionist'];
+const has = (x) => x !== undefined && x !== null && String(x).trim() !== '';
+if (!customer || !customer.id) return fail('Choose the customer this consent event belongs to.');
+if (!CHANNELS.includes(v.channel)) return fail('Channel must be Email or SMS.');
+if (!PURPOSES.includes(v.purpose)) return fail('Purpose must be Marketing or Transactional.');
+if (v.action !== 'granted' && v.action !== 'withdrawn') return fail('Action must be Granted or Withdrawn.');
+if (!SOURCES.includes(v.consentSource)) return fail('Choose where this consent decision came from.');
+if (has(v.recordedAt) && Date.parse(v.recordedAt) > Date.now() + 5 * 60000) return fail('The consent time cannot be in the future.');
+if (v.action === 'withdrawn') return { ok: true };
+// Granting consent
+if (v.channel === 'all' || v.purpose === 'all') return fail('Consent must be granted for one channel and one purpose at a time.');
+if (!GRANT_ROLES.includes(roleName)) return fail('Only an Admin, Manager or Receptionist can record that a customer gave consent, with evidence. You can record an opt-out.');
+if (!GRANT_SOURCES.includes(v.consentSource)) return fail('Consent must come from a form, a customer request, an import or a messaging provider.');
+if (!has(v.consentTextVersion)) return fail('Record which consent wording the customer agreed to (consent text version).');
+if (!has(v.evidenceReference)) return fail('Record the evidence for this consent (for example a signed form number or submission id).');
+if (v.channel === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(customer.email || '').trim())) return fail('This customer has no usable email address.');
+if (v.channel === 'sms' && String(customer.phone || '').replace(/\D/g, '').length < 7) return fail('This customer has no usable phone number.');
+const blocked = (suppressions || []).filter((s) => s && s.active !== false && (s.channel === v.channel || s.channel === 'all') && (s.purpose === v.purpose || s.purpose === 'all'));
+if (blocked.length) return fail('This customer opted out of these messages. A manager must lift the suppression, with evidence, before consent can be granted again.');
+return { ok: true };
+### end Stop request
+{
+ "endStatus": -1
+}
+### response-message Explain
+{
+ "message": "{{$jobsMapByNodeKey.fdsgtgebbel.message}}"
+}
+

@@ -1,0 +1,1888 @@
+{
+ "support": {
+  "name": true,
+  "description": true,
+  "category": true,
+  "durationMinutes": true,
+  "price": "yes (double)",
+  "active": true,
+  "serviceType": false,
+  "promotionalAvailability": false,
+  "membershipEligibility": "via membershipBenefits (membership ↔ service, discount %, included quantity)",
+  "packageSessionCounts": false,
+  "sourceKey": false,
+  "multipleCategories": false
+ },
+ "plan": {
+  "categories": [
+   {
+    "key": "body-waxing",
+    "name": "Body Waxing",
+    "action": "create",
+    "id": null
+   },
+   {
+    "key": "facial-treatments",
+    "name": "Facial Treatments",
+    "action": "create",
+    "id": null
+   },
+   {
+    "key": "eyebrows-face",
+    "name": "Eyebrows & Face",
+    "action": "create",
+    "id": null
+   },
+   {
+    "key": "eyelashes",
+    "name": "Eyelashes",
+    "action": "create",
+    "id": null
+   },
+   {
+    "key": "massage-body-care",
+    "name": "Massage & Body Care",
+    "action": "create",
+    "id": null
+   },
+   {
+    "key": "makeup",
+    "name": "Makeup",
+    "action": "create",
+    "id": null
+   },
+   {
+    "key": "mens-services",
+    "name": "Men's Services",
+    "action": "create",
+    "id": null
+   },
+   {
+    "key": "membership-services",
+    "name": "Membership Services",
+    "action": "create",
+    "id": null
+   },
+   {
+    "key": "packages",
+    "name": "Packages",
+    "action": "create",
+    "id": null
+   },
+   {
+    "key": "promotions",
+    "name": "Promotions",
+    "action": "create",
+    "id": null
+   }
+  ],
+  "create": [
+   {
+    "sourceKey": "wax-under-arm",
+    "name": "Under Arm",
+    "description": null,
+    "durationMinutes": 15,
+    "price": "25.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-under-arm"
+   },
+   {
+    "sourceKey": "wax-brazilian-hydro-jelly",
+    "name": "Brazilian & Hydro-Jelly Add-On",
+    "description": "Add hydration to your Brazilian wax while reducing irritation",
+    "durationMinutes": 45,
+    "price": "90.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-brazilian-hydro-jelly"
+   },
+   {
+    "sourceKey": "wax-brazilian-take-it-all-off",
+    "name": "Brazilian take it all off",
+    "description": "Take it all off",
+    "durationMinutes": 30,
+    "price": "75.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-brazilian-take-it-all-off"
+   },
+   {
+    "sourceKey": "wax-bikini-plus",
+    "name": "Bikini Plus",
+    "description": null,
+    "durationMinutes": 25,
+    "price": "50.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-bikini-plus"
+   },
+   {
+    "sourceKey": "wax-bikini",
+    "name": "Bikini wax",
+    "description": null,
+    "durationMinutes": 20,
+    "price": "40.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-bikini"
+   },
+   {
+    "sourceKey": "wax-ingrown-hair-removal",
+    "name": "Ingrown hair removal",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "40.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-ingrown-hair-removal"
+   },
+   {
+    "sourceKey": "vajacial-treatment",
+    "name": "Vajacial Treatment",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "60.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "vajacial-treatment"
+   },
+   {
+    "sourceKey": "wax-full-leg",
+    "name": "Full Leg Wax",
+    "description": "Soft wax for unwanted leg hair",
+    "durationMinutes": 45,
+    "price": "120.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-full-leg"
+   },
+   {
+    "sourceKey": "wax-half-leg",
+    "name": "Half Leg Wax",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "60.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-half-leg"
+   },
+   {
+    "sourceKey": "wax-full-arms",
+    "name": "Full Arms",
+    "description": null,
+    "durationMinutes": 40,
+    "price": "50.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-full-arms"
+   },
+   {
+    "sourceKey": "wax-partial-arm",
+    "name": "Partial Arm Wax",
+    "description": null,
+    "durationMinutes": 25,
+    "price": "35.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-partial-arm"
+   },
+   {
+    "sourceKey": "wax-chest-abs",
+    "name": "Chest and Abs Wax",
+    "description": null,
+    "durationMinutes": 45,
+    "price": "75.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-chest-abs"
+   },
+   {
+    "sourceKey": "wax-abdomen",
+    "name": "Abdomen Wax",
+    "description": null,
+    "durationMinutes": 20,
+    "price": "25.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-abdomen"
+   },
+   {
+    "sourceKey": "wax-full-back",
+    "name": "Full back wax",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "60.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-full-back"
+   },
+   {
+    "sourceKey": "wax-full-body",
+    "name": "Full body wax",
+    "description": null,
+    "durationMinutes": 180,
+    "price": "280.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-full-body"
+   },
+   {
+    "sourceKey": "wax-lower-back",
+    "name": "Lower Back Wax",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "30.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-lower-back"
+   },
+   {
+    "sourceKey": "wax-buttocks",
+    "name": "Buttocks Wax",
+    "description": null,
+    "durationMinutes": 20,
+    "price": "20.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-buttocks"
+   },
+   {
+    "sourceKey": "wax-anal",
+    "name": "Anal Waxing",
+    "description": null,
+    "durationMinutes": 15,
+    "price": "25.00",
+    "serviceCategoryId": null,
+    "categoryKey": "body-waxing",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-anal"
+   },
+   {
+    "sourceKey": "facial-flash-glow",
+    "name": "Flash Glow Facial",
+    "description": "Radiance, refined skin in 30 minutes",
+    "durationMinutes": 30,
+    "price": "60.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-flash-glow"
+   },
+   {
+    "sourceKey": "facial-signature",
+    "name": "The Beauty Within Signature Facial",
+    "description": "Reveal the beauty that begins within",
+    "durationMinutes": 60,
+    "price": "139.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-signature"
+   },
+   {
+    "sourceKey": "facial-back-glow-ritual",
+    "name": "Back Glow Ritual",
+    "description": "Targeted care for a flawless back",
+    "durationMinutes": 60,
+    "price": "139.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-back-glow-ritual"
+   },
+   {
+    "sourceKey": "facial-luminous-oxygen",
+    "name": "Luminous Oxygen Facial",
+    "description": "Glow on air",
+    "durationMinutes": 75,
+    "price": "159.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-luminous-oxygen"
+   },
+   {
+    "sourceKey": "facial-deep-clean-pore-renewal",
+    "name": "Deep Clean Pore Renewal",
+    "description": "Clear pores, smooth skin, confident glow",
+    "durationMinutes": 60,
+    "price": "160.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-deep-clean-pore-renewal"
+   },
+   {
+    "sourceKey": "facial-microchanneling-collagen",
+    "name": "Micro-channeling Collagen Infusion",
+    "description": "Micro-channels, mega results.",
+    "durationMinutes": 60,
+    "price": "199.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-microchanneling-collagen"
+   },
+   {
+    "sourceKey": "facial-pigment-perfect-peel",
+    "name": "Pigment Perfect Peel",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "150.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-pigment-perfect-peel"
+   },
+   {
+    "sourceKey": "facial-glowblade",
+    "name": "GlowBlade Facial",
+    "description": "Remove peach fuzz for flawlessly smooth, luminous skin",
+    "durationMinutes": 80,
+    "price": "169.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-glowblade"
+   },
+   {
+    "sourceKey": "facial-hydralift",
+    "name": "HydraLift Treatment",
+    "description": "Hydrate, nourish, and renew from within",
+    "durationMinutes": 60,
+    "price": "189.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-hydralift"
+   },
+   {
+    "sourceKey": "skin-tag-1-5",
+    "name": "Skin Tag 1-5",
+    "description": "Say goodbye to bothersome skin tags with a simple and gentle solution",
+    "durationMinutes": 30,
+    "price": "100.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "skin-tag-1-5"
+   },
+   {
+    "sourceKey": "skin-tag-6-10",
+    "name": "Skin Tag 6-10",
+    "description": "Say goodbye to bothersome skin tags with a simple and gentle solution",
+    "durationMinutes": 30,
+    "price": "200.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "skin-tag-6-10"
+   },
+   {
+    "sourceKey": "facial-signature-sundays",
+    "name": "Signature Facial Sundays- SUNDAYS ONLY",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "99.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [
+     "promotions"
+    ],
+    "serviceType": "promotion",
+    "availableDays": [
+     "sun"
+    ],
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-signature-sundays"
+   },
+   {
+    "sourceKey": "skin-tag-only-1",
+    "name": "Skin Tag Only 1",
+    "description": "Say goodbye to bothersome skin tags with a simple and gentle solution",
+    "durationMinutes": 30,
+    "price": "40.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "skin-tag-only-1"
+   },
+   {
+    "sourceKey": "facial-deep-pore-cleansing",
+    "name": "Deep pore cleansing facial",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "160.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-deep-pore-cleansing"
+   },
+   {
+    "sourceKey": "facial-back-treatment",
+    "name": "Back Facial Treatment",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "139.00",
+    "serviceCategoryId": null,
+    "categoryKey": "facial-treatments",
+    "alsoListedIn": [
+     "mens-services"
+    ],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "facial-back-treatment"
+   },
+   {
+    "sourceKey": "brow-shaping-wax",
+    "name": "Eyebrow Shaping Wax",
+    "description": "Brow mapping + shaping with wax",
+    "durationMinutes": 20,
+    "price": "27.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "brow-shaping-wax"
+   },
+   {
+    "sourceKey": "brow-tint",
+    "name": "Eyebrow Tint",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "25.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "brow-tint"
+   },
+   {
+    "sourceKey": "brow-tint-wax",
+    "name": "Eyebrow tinting & wax",
+    "description": null,
+    "durationMinutes": 45,
+    "price": "50.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "brow-tint-wax"
+   },
+   {
+    "sourceKey": "brow-lamination-wax-tint",
+    "name": "Brow Lamination, Wax and Tint",
+    "description": null,
+    "durationMinutes": 90,
+    "price": "110.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "brow-lamination-wax-tint"
+   },
+   {
+    "sourceKey": "brow-lamination",
+    "name": "Brow Lamination",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "80.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "brow-lamination"
+   },
+   {
+    "sourceKey": "brow-lamination-wax",
+    "name": "Brow Lamination + wax",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "100.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "brow-lamination-wax"
+   },
+   {
+    "sourceKey": "brow-lamination-lash-lift-tint",
+    "name": "Brow Lamination + Lash Lift and tint",
+    "description": null,
+    "durationMinutes": 90,
+    "price": "180.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "brow-lamination-lash-lift-tint"
+   },
+   {
+    "sourceKey": "wax-full-face",
+    "name": "Full face wax",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "55.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-full-face"
+   },
+   {
+    "sourceKey": "wax-upper-lip",
+    "name": "Upper Lip wax",
+    "description": null,
+    "durationMinutes": 10,
+    "price": "10.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-upper-lip"
+   },
+   {
+    "sourceKey": "wax-nose",
+    "name": "Nose wax",
+    "description": null,
+    "durationMinutes": 10,
+    "price": "15.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [
+     "mens-services"
+    ],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-nose"
+   },
+   {
+    "sourceKey": "wax-chin",
+    "name": "Chin wax",
+    "description": null,
+    "durationMinutes": 10,
+    "price": "15.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-chin"
+   },
+   {
+    "sourceKey": "wax-ears",
+    "name": "Ears Wax",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "15.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [
+     "mens-services"
+    ],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-ears"
+   },
+   {
+    "sourceKey": "wax-sideburn",
+    "name": "Sideburn",
+    "description": null,
+    "durationMinutes": 20,
+    "price": "20.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-sideburn"
+   },
+   {
+    "sourceKey": "wax-nape-neck",
+    "name": "Nape hair Neck cleanup wax",
+    "description": null,
+    "durationMinutes": 10,
+    "price": "20.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-nape-neck"
+   },
+   {
+    "sourceKey": "brow-mens-wax",
+    "name": "Men's Eyebrow Wax",
+    "description": null,
+    "durationMinutes": 20,
+    "price": "25.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyebrows-face",
+    "alsoListedIn": [
+     "mens-services"
+    ],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "brow-mens-wax"
+   },
+   {
+    "sourceKey": "lash-lift-tint",
+    "name": "Lash lift and Tint",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "115.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-lift-tint"
+   },
+   {
+    "sourceKey": "lash-korean-lift",
+    "name": "Korean Lash Lift",
+    "description": "Naturally Lifted. Korean Inspired.",
+    "durationMinutes": 75,
+    "price": "115.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-korean-lift"
+   },
+   {
+    "sourceKey": "lash-ext-classic",
+    "name": "Individual Lash extensions-Classic",
+    "description": null,
+    "durationMinutes": 120,
+    "price": "139.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-ext-classic"
+   },
+   {
+    "sourceKey": "lash-ext-hybrid-full",
+    "name": "Individual lashes- Hybrid fullset",
+    "description": null,
+    "durationMinutes": 135,
+    "price": "155.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-ext-hybrid-full"
+   },
+   {
+    "sourceKey": "lash-ext-volume",
+    "name": "Individual lash ext -Volume set",
+    "description": null,
+    "durationMinutes": 150,
+    "price": "175.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-ext-volume"
+   },
+   {
+    "sourceKey": "lash-fill-classic-2wk",
+    "name": "Classic 2 week Fill in",
+    "description": null,
+    "durationMinutes": 75,
+    "price": "85.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-fill-classic-2wk"
+   },
+   {
+    "sourceKey": "lash-fill-3wk",
+    "name": "3 week Fill in",
+    "description": null,
+    "durationMinutes": 90,
+    "price": "105.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-fill-3wk"
+   },
+   {
+    "sourceKey": "lash-fill-hybrid-1wk",
+    "name": "Hybrid 1 Week fill-in",
+    "description": null,
+    "durationMinutes": 45,
+    "price": "75.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-fill-hybrid-1wk"
+   },
+   {
+    "sourceKey": "lash-fill-hybrid-2wk",
+    "name": "Hybrid 2 week fill in",
+    "description": null,
+    "durationMinutes": 75,
+    "price": "95.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-fill-hybrid-2wk"
+   },
+   {
+    "sourceKey": "lash-fill-hybrid-3wk",
+    "name": "Hybrid 3 week fill in",
+    "description": null,
+    "durationMinutes": 90,
+    "price": "115.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-fill-hybrid-3wk"
+   },
+   {
+    "sourceKey": "lash-removal",
+    "name": "Lash Removal",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "40.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-removal"
+   },
+   {
+    "sourceKey": "lash-eyelash-tint",
+    "name": "Eyelash Tint",
+    "description": null,
+    "durationMinutes": 20,
+    "price": "25.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-eyelash-tint"
+   },
+   {
+    "sourceKey": "lash-fill-1wk",
+    "name": "1 week Fill in",
+    "description": null,
+    "durationMinutes": 40,
+    "price": "65.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-fill-1wk"
+   },
+   {
+    "sourceKey": "lash-tint",
+    "name": "Lash Tint",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "25.00",
+    "serviceCategoryId": null,
+    "categoryKey": "eyelashes",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "lash-tint"
+   },
+   {
+    "sourceKey": "body-intimate-brightening",
+    "name": "Intimate Brightening",
+    "description": "Brighten up any area of your body to even the skin tone",
+    "durationMinutes": 60,
+    "price": "125.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "body-intimate-brightening"
+   },
+   {
+    "sourceKey": "body-full-scrub",
+    "name": "Full Body Scrub",
+    "description": null,
+    "durationMinutes": 75,
+    "price": "120.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "body-full-scrub"
+   },
+   {
+    "sourceKey": "massage-hot-stone",
+    "name": "Hot Stone Massage",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "160.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "massage-hot-stone"
+   },
+   {
+    "sourceKey": "massage-lymphatic",
+    "name": "Lymphatic Massage",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "160.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "massage-lymphatic"
+   },
+   {
+    "sourceKey": "body-rf-skin-tightening",
+    "name": "Radio Frequency Skin Tightening",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "100.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "body-rf-skin-tightening"
+   },
+   {
+    "sourceKey": "massage-30",
+    "name": "Massage 30 MIN",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "60.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "massage-30"
+   },
+   {
+    "sourceKey": "massage-sculpting",
+    "name": "Sculping massage",
+    "description": null,
+    "durationMinutes": 60,
+    "price": null,
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "massage-sculpting"
+   },
+   {
+    "sourceKey": "body-sculpting-cavitation",
+    "name": "Body Sculpting Cavitation",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "125.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "body-sculpting-cavitation"
+   },
+   {
+    "sourceKey": "massage-duo",
+    "name": "Massage Duo",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "240.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "massage-duo"
+   },
+   {
+    "sourceKey": "massage-deep-tissue",
+    "name": "Deep Tissue Massage",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "140.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "massage-deep-tissue"
+   },
+   {
+    "sourceKey": "massage-lymphatic-post-surgery",
+    "name": "Lymphatic Post surgery",
+    "description": null,
+    "durationMinutes": 90,
+    "price": "120.00",
+    "serviceCategoryId": null,
+    "categoryKey": "massage-body-care",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "massage-lymphatic-post-surgery"
+   },
+   {
+    "sourceKey": "makeup-trial",
+    "name": "Make-up Trial",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "70.00",
+    "serviceCategoryId": null,
+    "categoryKey": "makeup",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "makeup-trial"
+   },
+   {
+    "sourceKey": "makeup-evening",
+    "name": "Evening Makeover",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "90.00",
+    "serviceCategoryId": null,
+    "categoryKey": "makeup",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "makeup-evening"
+   },
+   {
+    "sourceKey": "makeup-bridal-glam",
+    "name": "Bridal Glam",
+    "description": "Bring your vision to life with our makeup application",
+    "durationMinutes": 120,
+    "price": "180.00",
+    "serviceCategoryId": null,
+    "categoryKey": "makeup",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "makeup-bridal-glam"
+   },
+   {
+    "sourceKey": "wax-full-back-shoulders",
+    "name": "Full back wax & Shoulders",
+    "description": null,
+    "durationMinutes": 30,
+    "price": "90.00",
+    "serviceCategoryId": null,
+    "categoryKey": "mens-services",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-full-back-shoulders"
+   },
+   {
+    "sourceKey": "wax-manzilian",
+    "name": "Manzilian wax",
+    "description": "The Manzilian wax includes includes the bikini line, a butt strip between the cheeks.",
+    "durationMinutes": 45,
+    "price": "80.00",
+    "serviceCategoryId": null,
+    "categoryKey": "mens-services",
+    "alsoListedIn": [],
+    "serviceType": "service",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "wax-manzilian"
+   },
+   {
+    "sourceKey": "membership-brazilian-take-it-all-off",
+    "name": "Membership Brazilian take it all off",
+    "description": null,
+    "durationMinutes": 30,
+    "price": null,
+    "serviceCategoryId": null,
+    "categoryKey": "membership-services",
+    "alsoListedIn": [],
+    "serviceType": "membership",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "membership-brazilian-take-it-all-off"
+   },
+   {
+    "sourceKey": "package-brightening-4",
+    "name": "Brightening package of 4",
+    "description": null,
+    "durationMinutes": 60,
+    "price": null,
+    "serviceCategoryId": null,
+    "categoryKey": "packages",
+    "alsoListedIn": [],
+    "serviceType": "package",
+    "availableDays": null,
+    "packagePrice": "400.00",
+    "packageSessions": 4,
+    "active": true,
+    "catalogKey": "package-brightening-4"
+   },
+   {
+    "sourceKey": "package-body-sculpting-cavitation",
+    "name": "Package of Body Sculpting Cavitation",
+    "description": null,
+    "durationMinutes": 60,
+    "price": null,
+    "serviceCategoryId": null,
+    "categoryKey": "packages",
+    "alsoListedIn": [],
+    "serviceType": "package",
+    "availableDays": null,
+    "packagePrice": "400.00",
+    "packageSessions": 4,
+    "active": true,
+    "catalogKey": "package-body-sculpting-cavitation"
+   },
+   {
+    "sourceKey": "package-bf-3-lash-lifts",
+    "name": "Black Friday 3 Lash Lifts 🖤",
+    "description": null,
+    "durationMinutes": 60,
+    "price": null,
+    "serviceCategoryId": null,
+    "categoryKey": "packages",
+    "alsoListedIn": [
+     "promotions"
+    ],
+    "serviceType": "package",
+    "availableDays": null,
+    "packagePrice": "299.00",
+    "packageSessions": 3,
+    "active": true,
+    "catalogKey": "package-bf-3-lash-lifts"
+   },
+   {
+    "sourceKey": "package-bf-6-brazilian",
+    "name": "Black Friday 6 Brazilian Waxs 🖤",
+    "description": null,
+    "durationMinutes": 30,
+    "price": null,
+    "serviceCategoryId": null,
+    "categoryKey": "packages",
+    "alsoListedIn": [
+     "promotions"
+    ],
+    "serviceType": "package",
+    "availableDays": null,
+    "packagePrice": "360.00",
+    "packageSessions": 6,
+    "active": true,
+    "catalogKey": "package-bf-6-brazilian"
+   },
+   {
+    "sourceKey": "promo-thanksgiving-lymphatic",
+    "name": "Thanksgiving Self-Care Lymphatic Massage",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "100.00",
+    "serviceCategoryId": null,
+    "categoryKey": "promotions",
+    "alsoListedIn": [],
+    "serviceType": "promotion",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "promo-thanksgiving-lymphatic"
+   },
+   {
+    "sourceKey": "promo-thanksgiving-hydra-facial",
+    "name": "Thanksgiving Self-Care Hydra Facial",
+    "description": null,
+    "durationMinutes": 60,
+    "price": "139.00",
+    "serviceCategoryId": null,
+    "categoryKey": "promotions",
+    "alsoListedIn": [],
+    "serviceType": "promotion",
+    "availableDays": null,
+    "packagePrice": null,
+    "packageSessions": null,
+    "active": true,
+    "catalogKey": "promo-thanksgiving-hydra-facial"
+   }
+  ],
+  "update": [
+   {
+    "serviceId": "389431454007302",
+    "catalogKey": "massage-swedish",
+    "matchedBy": "name",
+    "current": {
+     "name": "Swedish Massage",
+     "price": "90.00",
+     "durationMinutes": 60
+    },
+    "changes": {
+     "sourceKey": "massage-swedish",
+     "price": "120.00",
+     "serviceCategory": "Massage & Body Care",
+     "serviceType": "service"
+    }
+   }
+  ],
+  "unchanged": [],
+  "blocked": [],
+  "remove": [],
+  "deactivate": [
+   {
+    "serviceId": "389431454007296",
+    "name": "Haircut & Style",
+    "price": "65.00",
+    "durationMinutes": 45,
+    "usage": {
+     "appointmentLines": 119,
+     "appointments": 118,
+     "staff": 4,
+     "membershipBenefits": 1
+    },
+    "reason": "Referenced by appointments or memberships: kept for history, set inactive so it can no longer be booked. Review whether those records are test data."
+   },
+   {
+    "serviceId": "389431454007297",
+    "name": "Full Color",
+    "price": "120.00",
+    "durationMinutes": 90,
+    "usage": {
+     "appointmentLines": 56,
+     "appointments": 56,
+     "staff": 2,
+     "membershipBenefits": 1
+    },
+    "reason": "Referenced by appointments or memberships: kept for history, set inactive so it can no longer be booked. Review whether those records are test data."
+   },
+   {
+    "serviceId": "389431454007298",
+    "name": "Balayage",
+    "price": "180.00",
+    "durationMinutes": 150,
+    "usage": {
+     "appointmentLines": 15,
+     "appointments": 16,
+     "staff": 2,
+     "membershipBenefits": 0
+    },
+    "reason": "Referenced by appointments or memberships: kept for history, set inactive so it can no longer be booked. Review whether those records are test data."
+   },
+   {
+    "serviceId": "389431454007299",
+    "name": "Classic Manicure",
+    "price": "35.00",
+    "durationMinutes": 30,
+    "usage": {
+     "appointmentLines": 30,
+     "appointments": 30,
+     "staff": 2,
+     "membershipBenefits": 1
+    },
+    "reason": "Referenced by appointments or memberships: kept for history, set inactive so it can no longer be booked. Review whether those records are test data."
+   },
+   {
+    "serviceId": "389431454007300",
+    "name": "Spa Pedicure",
+    "price": "50.00",
+    "durationMinutes": 45,
+    "usage": {
+     "appointmentLines": 16,
+     "appointments": 17,
+     "staff": 1,
+     "membershipBenefits": 1
+    },
+    "reason": "Referenced by appointments or memberships: kept for history, set inactive so it can no longer be booked. Review whether those records are test data."
+   },
+   {
+    "serviceId": "389431454007301",
+    "name": "Classic Facial",
+    "price": "80.00",
+    "durationMinutes": 60,
+    "usage": {
+     "appointmentLines": 0,
+     "appointments": 0,
+     "staff": 4,
+     "membershipBenefits": 3
+    },
+    "reason": "Referenced by appointments or memberships: kept for history, set inactive so it can no longer be booked. Review whether those records are test data."
+   },
+   {
+    "serviceId": "389431454007303",
+    "name": "Deep Tissue ",
+    "price": "110.00",
+    "durationMinutes": 75,
+    "usage": {
+     "appointmentLines": 66,
+     "appointments": 66,
+     "staff": 3,
+     "membershipBenefits": 1
+    },
+    "reason": "Referenced by appointments or memberships: kept for history, set inactive so it can no longer be booked. Review whether those records are test data."
+   }
+  ],
+  "review": [
+   {
+    "type": "similar-name",
+    "catalogKey": "wax-full-leg",
+    "name": "Full Leg Wax",
+    "existing": {
+     "id": "389431454007297",
+     "name": "Full Color"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "wax-full-arms",
+    "name": "Full Arms",
+    "existing": {
+     "id": "389431454007297",
+     "name": "Full Color"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "wax-full-back",
+    "name": "Full back wax",
+    "existing": {
+     "id": "389431454007297",
+     "name": "Full Color"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "wax-full-body",
+    "name": "Full body wax",
+    "existing": {
+     "id": "389431454007297",
+     "name": "Full Color"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "facial-flash-glow",
+    "name": "Flash Glow Facial",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "facial-signature",
+    "name": "The Beauty Within Signature Facial",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "facial-luminous-oxygen",
+    "name": "Luminous Oxygen Facial",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "facial-deep-clean-pore-renewal",
+    "name": "Deep Clean Pore Renewal",
+    "existing": {
+     "id": "389431454007303",
+     "name": "Deep Tissue "
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "facial-glowblade",
+    "name": "GlowBlade Facial",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "facial-signature-sundays",
+    "name": "Signature Facial Sundays- SUNDAYS ONLY",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "facial-deep-pore-cleansing",
+    "name": "Deep pore cleansing facial",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "facial-deep-pore-cleansing",
+    "name": "Deep pore cleansing facial",
+    "existing": {
+     "id": "389431454007303",
+     "name": "Deep Tissue "
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "facial-back-treatment",
+    "name": "Back Facial Treatment",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "wax-full-face",
+    "name": "Full face wax",
+    "existing": {
+     "id": "389431454007297",
+     "name": "Full Color"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "lash-ext-classic",
+    "name": "Individual Lash extensions-Classic",
+    "existing": {
+     "id": "389431454007299",
+     "name": "Classic Manicure"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "lash-ext-classic",
+    "name": "Individual Lash extensions-Classic",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "lash-fill-classic-2wk",
+    "name": "Classic 2 week Fill in",
+    "existing": {
+     "id": "389431454007299",
+     "name": "Classic Manicure"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "lash-fill-classic-2wk",
+    "name": "Classic 2 week Fill in",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "body-full-scrub",
+    "name": "Full Body Scrub",
+    "existing": {
+     "id": "389431454007297",
+     "name": "Full Color"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "massage-hot-stone",
+    "name": "Hot Stone Massage",
+    "existing": {
+     "id": "389431454007302",
+     "name": "Swedish Massage"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "massage-lymphatic",
+    "name": "Lymphatic Massage",
+    "existing": {
+     "id": "389431454007302",
+     "name": "Swedish Massage"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "massage-30",
+    "name": "Massage 30 MIN",
+    "existing": {
+     "id": "389431454007302",
+     "name": "Swedish Massage"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "massage-sculpting",
+    "name": "Sculping massage",
+    "existing": {
+     "id": "389431454007302",
+     "name": "Swedish Massage"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "massage-duo",
+    "name": "Massage Duo",
+    "existing": {
+     "id": "389431454007302",
+     "name": "Swedish Massage"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "massage-deep-tissue",
+    "name": "Deep Tissue Massage",
+    "existing": {
+     "id": "389431454007302",
+     "name": "Swedish Massage"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "massage-deep-tissue",
+    "name": "Deep Tissue Massage",
+    "existing": {
+     "id": "389431454007303",
+     "name": "Deep Tissue "
+    },
+    "score": 1
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "wax-full-back-shoulders",
+    "name": "Full back wax & Shoulders",
+    "existing": {
+     "id": "389431454007297",
+     "name": "Full Color"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "promo-thanksgiving-lymphatic",
+    "name": "Thanksgiving Self-Care Lymphatic Massage",
+    "existing": {
+     "id": "389431454007302",
+     "name": "Swedish Massage"
+    },
+    "score": 0.5
+   },
+   {
+    "type": "similar-name",
+    "catalogKey": "promo-thanksgiving-hydra-facial",
+    "name": "Thanksgiving Self-Care Hydra Facial",
+    "existing": {
+     "id": "389431454007301",
+     "name": "Classic Facial"
+    },
+    "score": 0.5
+   }
+  ],
+  "warnings": [
+   "Swedish Massage: price changes from 90.00 to 120.00. Existing appointments keep their booked price (priceAtBooking); only new bookings use the new price.",
+   "Sculping massage: no price in the catalog; stored empty (not $0). Set it before taking bookings."
+  ]
+ },
+ "memberships": [
+  {
+   "id": 390349129973765,
+   "name": "Silver Glow",
+   "active": true,
+   "monthlyPrice": 49
+  },
+  {
+   "id": 390349129973766,
+   "name": "Gold Radiance",
+   "active": true,
+   "monthlyPrice": 89
+  },
+  {
+   "id": 390349129973767,
+   "name": "Platinum Retreat",
+   "active": true,
+   "monthlyPrice": 149
+  }
+ ]
+}

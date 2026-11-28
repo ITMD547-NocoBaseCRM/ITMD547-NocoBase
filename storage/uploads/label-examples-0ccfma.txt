@@ -1,0 +1,5 @@
+{"fieldSettings":{"init":{"dataSourceKey":"main","collectionName":"appointments","fieldPath":"appointmentServices"}},"editItemSettings":{"titleField":{"label":"priceAtBooking"},"model":{"use":"SubTableFieldModel"}}}
+
+{"fieldSettings":{"init":{"dataSourceKey":"main","collectionName":"appointments","fieldPath":"endTime"}},"editItemSettings":{"label":{"label":"End Time"}}}
+
+{"fieldSettings":{"init":{"dataSourceKey":"main","collectionName":"appointments","fieldPath":"appointmentServices"}},"editItemSettings":{"titleField":{"label":"priceAtBooking"},"model":{"use":"SubTableFieldModel"}},"__flowSurfaceMeta":{"declaredKey":"main.appointmentsTable.edit_2.popup.editAppointment.appointmentServices"}}

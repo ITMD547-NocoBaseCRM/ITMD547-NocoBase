@@ -1,0 +1,15 @@
+{
+ "n": 3118,
+ "hits": [
+  {
+   "use": "UserRolesSelectFieldModel",
+   "uid": "16339o8vqk9",
+   "sp": "{\"selectSettings\":{\"dataScope\":{\"filter\":{\"logic\":\"$and\",\"items\":[{\"path\":\"name\",\"operator\":\"$ne\",\"value\":\"root\"}]}}}}"
+  },
+  {
+   "use": "UserRolesSelectFieldModel",
+   "uid": "7b3wp7wxh6p",
+   "sp": "{\"selectSettings\":{\"dataScope\":{\"filter\":{\"logic\":\"$and\",\"items\":[{\"path\":\"name\",\"operator\":\"$ne\",\"value\":\"root\"}]}}}}"
+  }
+ ]
+}
