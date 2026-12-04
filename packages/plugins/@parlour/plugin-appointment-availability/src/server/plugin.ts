@@ -1,5 +1,6 @@
 import { Plugin } from '@nocobase/server';
 import { AvailabilityError, AvailabilityService } from './availability-service';
+import { readBookingRules } from './booking-rules';
 
 export class PluginAppointmentAvailabilityServer extends Plugin {
   private get availability() {
@@ -13,6 +14,9 @@ export class PluginAppointmentAvailabilityServer extends Plugin {
     this.db.on('appointments.beforeUpdate', async (model: any, options: any) => this.validateAppointment(model, options));
     this.db.on('appointmentServices.beforeCreate', async (model: any, options: any) => this.validateAppointmentService(model, options));
     this.db.on('appointmentServices.beforeUpdate', async (model: any, options: any) => this.validateAppointmentService(model, options));
+    // Employee ↔ service assignments: only active services can be newly assigned (existing assignments are kept).
+    this.db.on('staffServices.beforeCreate', async (model: any, options: any) => this.validateServiceAssignment([model], options));
+    this.db.on('staffServices.beforeBulkCreate', async (models: any, options: any) => this.validateServiceAssignment(models, options));
     // The calendar paints a newly created/updated event from the mutation response before it
     // performs another list request. Populate its title before persistence so that first paint
     // contains the staff name instead of the calendar renderer's "N/A" fallback.
@@ -108,6 +112,8 @@ export class PluginAppointmentAvailabilityServer extends Plugin {
   }
 
   async load() {
+    // Shared with the public online-booking API (welcome-page plugin): one availability engine for every booking path.
+    (this.app as any).appointmentAvailability = { service: (transaction?: any) => new AvailabilityService(this.db, transaction), readBookingRules };
     // Native request-interception workflows run after parseVariables. Check saved
     // leave first, after ACL, so their generic "another shift" toast cannot mask it.
     this.app.resourceManager.use(async (ctx: any, next: any) => {
@@ -256,13 +262,27 @@ export class PluginAppointmentAvailabilityServer extends Plugin {
     return appointmentServices;
   }
 
+  private async validateServiceAssignment(models: any[], options: any = {}) {
+    const ids = [...new Set((models || []).map((m: any) => (m?.get ? m.get('serviceId') : m?.serviceId)).filter((id: any) => id != null && id !== '').map(String))];
+    if (!ids.length) return;
+    const services = await this.db.getRepository('services').find({ filter: { id: { $in: ids } }, fields: ['id', 'name', 'active'], transaction: options?.transaction });
+    const inactive = services.filter((s: any) => s.get('active') === false).map((s: any) => s.get('name'));
+    if (inactive.length) throw new AvailabilityError(`Inactive services cannot be assigned: ${inactive.join(', ')}.`);
+    if (services.length < ids.length) throw new AvailabilityError('A selected service no longer exists.');
+  }
+
   private async validateAppointment(model: any, options: any = {}) {
     const values = model.get ? model.get() : model;
     const isExisting = model.isNewRecord !== true && values.id != null;
     const reactivated = model.changed?.('status') && ['cancelled', 'noShow'].includes(model.previous?.('status')) && !['cancelled', 'noShow'].includes(values.status);
     const schedulingChanged = !isExisting || reactivated || ['staffId', 'startTime', 'endTime', 'selectedServices', 'selectedServiceIds'].some((field) => model.changed?.(field));
     if (!schedulingChanged) return;
-    if (!values.staffId || ['cancelled', 'noShow'].includes(values.status)) return;
+    if (['cancelled', 'noShow'].includes(values.status)) return;
+    if (!values.staffId) {
+      // Unassigned appointments: no staff checks, but service days (e.g. Sunday-only) still apply.
+      await this.availability.assertServicesBookable(this.submittedServiceIds(values, model) ?? [], values.startTime, options?.transaction);
+      return;
+    }
     try {
       const submittedServiceIds = this.submittedServiceIds(values, model);
       const serviceIds = submittedServiceIds ?? (isExisting

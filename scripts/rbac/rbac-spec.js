@@ -175,6 +175,7 @@ const ROLES = {
     menus: {
       include: [
         ['Beauty Within Portal', 'Dashboard'],
+        ['Beauty Within Portal', 'My Attendance'], // own clock-in/out, breaks, history, correction requests
         ['Beauty Within Portal', 'Customers'],
         ['Beauty Within Portal', 'Appointments'],
         ['Beauty Within Portal', 'Appointment services'],
@@ -198,11 +199,10 @@ const ROLES = {
     allowConfigure: false,
     allowNewMenu: false,
     collections: {
-      appointments: [
-        a('create'), // booking is limited to themselves by the "Staff can only book their own appointments" workflow
-        a('view', { scope: 'Assigned to me (staff)' }),
-        a('update', { scope: 'Assigned to me (staff)', fields: ['status', 'notes'] }),
-      ],
+      // Appointments are strictly read-only for Staff (view, filter, search, calendar of their own appointments):
+      // no create, edit, reschedule, cancel, status change, reassignment or delete. Prices are not in the field
+      // lists (FINANCIAL, noFinancial).
+      appointments: [a('view', { scope: 'Assigned to me (staff)' })],
       appointments_time_view: [a('view', { scope: 'RBAC staff: own appointment times' })],
       appointmentServices: [a('view', { scope: 'RBAC staff: services on own appointments' })],
       customers: [a('view', { scope: 'RBAC staff: customers of own appointments', fields: CUSTOMER_STAFF_VIEW })],

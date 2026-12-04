@@ -1,0 +1,119 @@
+{
+ "item": {
+  "use": "FormItemModel",
+  "stepParams": {
+   "fieldSettings": {
+    "init": {
+     "dataSourceKey": "main",
+     "collectionName": "staff",
+     "fieldPath": "services"
+    }
+   }
+  },
+  "parentId": "6pv1zdt8q7h",
+  "subKey": "items",
+  "subType": "array",
+  "props": {
+   "showLabel": true,
+   "label": "Services",
+   "name": "services",
+   "rules": [],
+   "disabled": false,
+   "pattern": null,
+   "titleField": "name",
+   "value": []
+  },
+  "sortIndex": 7,
+  "flowRegistry": {},
+  "uid": "916012afd1e",
+  "subModels": {
+   "field": {
+    "use": "RecordSelectFieldModel",
+    "props": {
+     "options": [],
+     "multiple": true,
+     "target": "services",
+     "template": "general",
+     "name": "services",
+     "pattern": null,
+     "titleField": "name",
+     "validateFirst": true,
+     "value": [],
+     "id": "services",
+     "allowEdit": true,
+     "allowCreate": true,
+     "fieldNames": {
+      "value": "id",
+      "label": "name"
+     },
+     "globalSort": [],
+     "allowMultiple": true,
+     "quickCreate": "none"
+    },
+    "parentId": "916012afd1e",
+    "subKey": "field",
+    "subType": "object",
+    "sortIndex": 1,
+    "flowRegistry": {},
+    "uid": "0c0e955b62d",
+    "subModels": {
+     "field": {
+      "use": "DisplayTextFieldModel",
+      "stepParams": {
+       "fieldSettings": {
+        "init": {
+         "dataSourceKey": "main",
+         "collectionName": "services",
+         "fieldPath": "name"
+        }
+       },
+       "popupSettings": {
+        "openView": {
+         "collectionName": "services",
+         "associationName": "staff.services",
+         "dataSourceKey": "main"
+        }
+       }
+      },
+      "parentId": "0c0e955b62d",
+      "subKey": "field",
+      "subType": "object",
+      "props": {
+       "displayStyle": "text",
+       "overflowMode": "wrap",
+       "clickToOpen": true,
+       "multiple": true,
+       "target": "services",
+       "template": "general",
+       "displayCopyButton": false,
+       "value": []
+      },
+      "sortIndex": 1,
+      "flowRegistry": {},
+      "uid": "81a1c086119",
+      "parent": "0c0e955b62d",
+      "popup": {
+       "mode": "local"
+      }
+     }
+    },
+    "parent": "916012afd1e",
+    "popup": {
+     "mode": "local"
+    }
+   }
+  },
+  "parent": "6pv1zdt8q7h",
+  "popup": {
+   "mode": "local"
+  }
+ },
+ "cols": [
+  "role",
+  "firstName",
+  "lastName",
+  "phone",
+  "email",
+  "active"
+ ]
+}

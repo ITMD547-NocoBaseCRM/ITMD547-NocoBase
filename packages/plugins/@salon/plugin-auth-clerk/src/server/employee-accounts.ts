@@ -133,6 +133,18 @@ export class EmployeeAccounts {
       const key = String(ru.get('userId'));
       rolesMap.set(key, [...(rolesMap.get(key) || []), ru.get('roleName')]);
     }
+    // Assigned services (staff ↔ services through staffServices), names only.
+    const staffIds = staff.map((s: Model) => String(s.get('id')));
+    const serviceLinks = staffIds.length ? await this.repo('staffServices').find({ filter: { staffId: { $in: staffIds } } }) : [];
+    const serviceIds = Array.from(new Set(serviceLinks.map((l: Model) => String(l.get('serviceId')))));
+    const serviceRows = serviceIds.length ? await this.repo('services').find({ filter: { id: { $in: serviceIds } }, fields: ['id', 'name', 'active'] }) : [];
+    const serviceMap = new Map(serviceRows.map((r: Model) => [String(r.get('id')), { id: String(r.get('id')), name: r.get('name'), active: r.get('active') !== false }]));
+    const servicesOf = (staffId: string) =>
+      serviceLinks
+        .filter((l: Model) => String(l.get('staffId')) === staffId)
+        .map((l: Model) => serviceMap.get(String(l.get('serviceId'))))
+        .filter(Boolean)
+        .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
     return staff.map((s: Model) => {
       const userId = s.get('userId') == null ? null : String(s.get('userId'));
       const user = userId ? userMap.get(userId) : undefined;
@@ -160,6 +172,7 @@ export class EmployeeAccounts {
         lastError: state?.get('lastError') || null,
         lastErrorAt: state?.get('lastErrorAt') || null,
         requestedAt: request && status === 'not_provisioned' ? request.get('createdAt') : null,
+        services: servicesOf(String(s.get('id'))),
       };
     });
   }
@@ -288,9 +301,25 @@ export class EmployeeAccounts {
     });
   }
 
+  /** Validated service ids for "Assigned Services": existing, active services only (no duplicates). */
+  async assignableServiceIds(value: unknown): Promise<string[]> {
+    if (value == null || value === '') return [];
+    if (!Array.isArray(value)) throw fail(400, 'Assigned services must be a list.');
+    const ids = Array.from(new Set(value.map((v: any) => String(v && typeof v === 'object' ? v.id : v)).filter((v) => v && v !== 'undefined')));
+    if (!ids.length) return [];
+    if (ids.some((id) => !/^\d+$/.test(id))) throw fail(400, 'Assigned services contain an invalid id.');
+    const rows = await this.repo('services').find({ filter: { id: { $in: ids } }, fields: ['id', 'name', 'active'] });
+    const found = new Map(rows.map((r: Model) => [String(r.get('id')), r]));
+    const missing = ids.filter((id) => !found.has(id));
+    if (missing.length) throw fail(400, 'One or more assigned services no longer exist. Refresh and try again.');
+    const inactive = rows.filter((r: Model) => r.get('active') === false).map((r: Model) => r.get('name'));
+    if (inactive.length) throw fail(400, `Inactive services cannot be assigned: ${inactive.join(', ')}.`);
+    return ids;
+  }
+
   /** Admin: create the employee and provision the account in one step. The employee is kept if provisioning fails. */
   async createAndInvite(values: Record<string, any>, actorId: unknown) {
-    const allowed = ['firstName', 'lastName', 'email', 'phone', 'role', 'specialty', 'active'];
+    const allowed = ['firstName', 'lastName', 'email', 'phone', 'role', 'specialty', 'active']; // + serviceIds below
     const employee: Record<string, unknown> = {};
     for (const k of allowed) if (values[k] !== undefined && values[k] !== '') employee[k] = values[k];
     if (!employee.firstName || !employee.lastName) throw fail(400, 'First and last name are required.');
@@ -301,9 +330,11 @@ export class EmployeeAccounts {
     if (!(ASSIGNABLE_ROLES as readonly string[]).includes(String(values.crmRole))) throw fail(400, 'Choose Staff, Receptionist or Manager.');
     const dup = await this.findByEmail('staff', email);
     if (dup) throw fail(409, `An employee with this email already exists (${dup.get('firstName')} ${dup.get('lastName')}). Use "Invite to CRM" on that employee instead.`);
-    const staff = await this.repo('staff').create({ values: employee });
+    const serviceIds = await this.assignableServiceIds(values.serviceIds);
+    // Assigned services use the same staff ↔ services relationship (staffServices) as the Staff page forms.
+    const staff = await this.repo('staff').create({ values: { ...employee, ...(serviceIds.length ? { services: serviceIds } : {}) } });
     const staffId = String(staff.get('id'));
-    await this.log(staffId, 'employee_created', actorId, { email });
+    await this.log(staffId, 'employee_created', actorId, { email, services: serviceIds.length });
     try {
       const result = await this.provision({ staffId, role: values.crmRole }, actorId);
       return { ...result, employeeCreated: true };

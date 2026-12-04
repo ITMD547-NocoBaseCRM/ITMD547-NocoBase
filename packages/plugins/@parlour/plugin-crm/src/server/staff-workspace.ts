@@ -7,6 +7,8 @@
  * resolved employee id and return only the fields the workspace shows. No financial data is returned to anyone.
  */
 
+import { attendanceStats } from './attendance/core';
+
 const TZ = 'America/Chicago';
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -90,9 +92,19 @@ export function staffWorkspaceResource(app: any) {
         const past = recent.filter((a: any) => new Date(a.get('startTime')).getTime() < Date.now());
         const nowMs = Date.now();
         const pastShifts = monthShifts.filter((s: any) => s.get('status') !== 'cancelled' && new Date(s.get('endTime') || s.get('startTime')).getTime() < nowMs);
-        const worked = pastShifts.filter((s: any) => s.get('status') === 'completed').length;
         const onLeave = pastShifts.filter((s: any) => s.get('status') === 'onLeave').length;
-        const unrecorded = pastShifts.length - worked - onLeave; // past shifts still marked "scheduled"
+        // Attendance from clock records (employeeAttendance) against scheduled shifts, counted from when
+        // attendance tracking started (shift status is planned time only and is no longer used for this).
+        const tracking = await db.getRepository('attendanceSettings')?.findOne({ sort: ['id'] });
+        const since = tracking ? new Date(tracking.get('createdAt')).getTime() : nowMs;
+        const sessions = (await db.getModel('employeeAttendance')?.findAll({ where: { staffId } })) || [];
+        const att = attendanceStats(
+          monthShifts.map((s: any) => s.get({ plain: true })).filter((s: any) => new Date(s.startTime).getTime() >= since),
+          sessions.map((s: any) => s.get({ plain: true })).filter((s: any) => new Date(s.clockInAt).getTime() >= monthAgo.getTime()),
+          nowMs,
+        );
+        const worked = att.attendedShifts;
+        const unrecorded = att.missedShifts;
         const metrics = {
           periodDays: 30,
           appointments: recent.length,
@@ -108,8 +120,11 @@ export function staffWorkspaceResource(app: any) {
             worked,
             onLeave,
             unrecorded,
-            // Worked ÷ shifts that should have been worked (approved leave is not counted against attendance).
-            rate: worked + unrecorded ? Math.round((worked / (worked + unrecorded)) * 100) : null,
+            // Attended ÷ (attended + missed) scheduled shifts since tracking started; leave and cancelled excluded.
+            rate: att.attendanceRate,
+            workedMinutes: att.workedMinutes,
+            lateArrivals: att.lateArrivals,
+            punctualityRate: att.punctualityRate,
           },
         };
 

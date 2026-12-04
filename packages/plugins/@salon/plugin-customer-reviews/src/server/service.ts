@@ -17,6 +17,7 @@ import {
 import { aggregateScores, MIN_RANKABLE_REVIEWS } from './core/scores';
 import { generateToken, hashToken, isWellFormedToken, reviewUrl } from './core/tokens';
 import { ReviewMailer } from './mailer';
+import type { ReminderService } from './reminder-service';
 
 export const INVITATION_TTL_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -53,6 +54,8 @@ const staffName = (s: any) => (s ? [s.firstName, s.lastName].filter(Boolean).joi
 export class ReviewService {
   private readonly app: Application;
   readonly mailer: ReviewMailer;
+  /** Set by the plugin: review reminders (scheduled after a successful send, stopped by submission/revocation). */
+  reminders?: ReminderService;
 
   constructor(app: Application) {
     this.app = app;
@@ -90,6 +93,15 @@ export class ReviewService {
     return hashToken(token, this.secret);
   }
 
+  /** Same hashing as invitation tokens (HMAC with APP_KEY); used for reminder links. */
+  hashToken(token: string) {
+    return this.hash(token);
+  }
+
+  staffDisplayName(s: any) {
+    return staffName(s);
+  }
+
   // ------------------------------------------------------------------ loading
 
   async loadAppointment(appointmentId: unknown, transaction?: any) {
@@ -108,7 +120,7 @@ export class ReviewService {
     return rows.map((r: any) => r.toJSON());
   }
 
-  private async staffById(ids: string[], transaction?: any): Promise<Record<string, any>> {
+  async staffById(ids: string[], transaction?: any): Promise<Record<string, any>> {
     if (!ids.length) return {};
     const rows = await this.repo('staff').find({ filter: { id: { $in: ids } }, fields: ['id', 'firstName', 'lastName', 'role', 'active'], transaction });
     return Object.fromEntries(rows.map((r: any) => [String(r.get('id')), r.toJSON()]));
@@ -317,6 +329,12 @@ export class ReviewService {
         );
       }
       this.app.logger.info('customer-reviews: invitation email sent', { deliveryId, invitations: usable.length });
+      // Reminders are scheduled only now, after the invitation email was accepted (counted from the first send).
+      if (this.reminders) {
+        await this.reminders.scheduleFor(usable, sentAt).catch((error) =>
+          this.app.logger.warn('customer-reviews: could not schedule reminders (the scheduler will retry)', { deliveryId, reason: sanitizeError(error) }),
+        );
+      }
       return { status: 'sent', deliveryId, invitations: usable.length };
     } catch (error) {
       const message = error instanceof ReviewError ? error.message : sanitizeError(error);
@@ -363,6 +381,8 @@ export class ReviewService {
         tokens.set(String(inv.get('id')), token);
       }
       if (!tokens.size) throw new ReviewError('nothing_to_send', 'Every invitation in this email was used or revoked.', 409);
+      // Earlier links stop working on a resend, including the links in reminder emails.
+      if (this.reminders) await this.reminders.retireTokens(Array.from(tokens.keys()), transaction);
       // Re-open the delivery so dispatch() can claim it (a sent delivery is re-opened only for an explicit resend).
       await this.model(DELIVERIES).update(
         { status: 'pending', lockedUntil: null, trigger: options.trigger, invitationCount: tokens.size },
@@ -389,6 +409,7 @@ export class ReviewService {
       { where: { id: invitationId, usedAt: null, revokedAt: null } },
     );
     if (!count) throw new ReviewError('not_revocable', 'Only an unused invitation that is not already revoked can be revoked.', 409);
+    if (this.reminders) await this.reminders.cancelOpen([invitationId], 'invitation_revoked');
     this.app.logger.info('customer-reviews: invitation revoked', { invitationId: String(invitationId), userId: str(userId) });
     return { revoked: true };
   }
@@ -517,11 +538,13 @@ export class ReviewService {
 
   private async findByToken(token: unknown, transaction?: any, lock = false) {
     if (!isWellFormedToken(token)) return null;
-    return this.model(INVITATIONS).findOne({
-      where: { tokenHash: this.hash(token) },
-      transaction,
-      ...(lock && transaction ? { lock: transaction.LOCK.UPDATE } : {}),
-    });
+    const tokenHash = this.hash(token);
+    const lockOption = lock && transaction ? { lock: transaction.LOCK.UPDATE } : {};
+    const direct = await this.model(INVITATIONS).findOne({ where: { tokenHash }, transaction, ...lockOption });
+    if (direct || !this.reminders) return direct;
+    // A link from a reminder email: its own token, for the same invitation (same single-use rules).
+    const invitationId = await this.reminders.invitationIdForTokenHash(tokenHash, transaction);
+    return invitationId ? this.model(INVITATIONS).findOne({ where: { id: invitationId }, transaction, ...lockOption }) : null;
   }
 
   /** Why an invitation cannot be used right now, or null if it can. Checks the appointment, not just the link. */
@@ -594,6 +617,8 @@ export class ReviewService {
       });
       await transaction.commit();
       this.app.logger.info('customer-reviews: review submitted', { invitationId: String(invitation.get('id')) });
+      // No reminder after a review: stop the open ones now (the sender re-checks before every send anyway).
+      if (this.reminders) await this.reminders.cancelOpen([invitation.get('id')], 'review_submitted').catch(() => undefined);
       return { ok: true as const, state: 'submitted' };
     } catch (error) {
       await transaction.rollback();

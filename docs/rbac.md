@@ -28,7 +28,7 @@ selected in the avatar menu, or their default role. Permissions are never merged
 |---|---|---|---|---|---|
 | Dashboard | Full | Full | – | View | – (My Workspace instead) |
 | Customers | Full | Full | – | Create / view / edit (no delete, no spend totals) | Customers of own appointments, service fields only |
-| Appointments | Full | Full | – | Create / view / edit / reschedule / cancel (no delete) | Own: view; edit status & notes; book for themselves |
+| Appointments | Full | Full | – | Create / view / edit / reschedule / cancel (no delete) | Own: view only (no create, status, reschedule, cancel, reassign, notes or delete) |
 | Booked services | Full | Full | – | Manage lines of an appointment | Own, view (no booked price) |
 | Services & categories | Full | Manage | – | View | Services they perform, view (list prices visible) |
 | Memberships (plans, benefits) | Full | Manage | – | View | – |
@@ -102,7 +102,7 @@ them (tested). Staff technicians' appointments have a single `staffId`; booked-s
 | Role | Hidden / read-only |
 |---|---|
 | Receptionist | Customers: `totalSpent`, payments hidden; consent flags readable but changed only through consent events; staff email/phone hidden; no payment data anywhere (removed from related records too). |
-| Staff | Employees: names, role, specialty only – no email or phone, on their own record or on related records (services, appointments). Customers: only name, phone, status, skin profile/sensitivities, visit counts. No email, address, date of birth, notes, consent, spend. No financial data anywhere (§17). Appointments: may change only `status` and `notes`. |
+| Staff | Appointments: read-only (docs/staff-appointments-and-services.md). Employees: names, role, specialty only – no email or phone, on their own record or on related records (services, appointments). Customers: only name, phone, status, skin profile/sensitivities, visit counts. No email, address, date of birth, notes, consent, spend. No financial data anywhere (§17). Appointments: may change only `status` and `notes`. |
 | Manager | Users: no password, reset token or roles. |
 | Member | Nothing. |
 
@@ -181,7 +181,7 @@ Workflow versions changed (old versions kept, disabled):
 | `docs/rbac-test-results.json` | live test results |
 | `scripts/rbac/rbac-spec.js` | the permission matrix as data |
 | `scripts/rbac/rbac-core.js` | idempotent applier (scopes, roles, collections, fields, menus, Access Pending page) |
-| `scripts/rbac/verify-rbac.js` | live API test suite (188 checks) |
+| `scripts/rbac/verify-rbac.js` | live API test suite (205 checks) |
 | `scripts/rbac/rbac.test.js` | static spec tests (`yarn test:rbac`) |
 | `scripts/apply-rbac.js`, `scripts/rollback-rbac.js` | `yarn apply:rbac [--check]`, `yarn rollback:rbac [--check]` |
 | `scripts/backups/rbac-before.json` | permissions and assignments before the change |
@@ -203,7 +203,7 @@ Workflow versions changed (old versions kept, disabled):
 ## 13. Tests executed
 
 - `yarn test:rbac` – 8 static checks of the spec (pass).
-- `scripts/rbac/verify-rbac.js` against the running app, signed in as each test account – **188/188 pass** (latest run: the `rbac_manager`/`rbac_member` accounts had been deleted, so the Manager and Member probes ran with an account holding those roles)
+- `scripts/rbac/verify-rbac.js` against the running app, signed in as each test account – **205/205 pass** (latest run: the `rbac_manager`/`rbac_member` accounts had been deleted, so the Manager and Member probes ran with an account holding those roles)
   (Member 32, Staff 38, Receptionist 31, Manager 30, Admin 8, public 3). Covers direct API access, create / read /
   update / delete, association queries, foreign record ids, filters, exports, custom plugin endpoints, statistics
   queries, related-record field trimming and the public review endpoint.

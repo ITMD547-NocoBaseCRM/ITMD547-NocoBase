@@ -5,6 +5,8 @@ export const REVIEWS = 'customer_reviews';
 export const INVITATIONS = 'customer_review_invitations';
 export const DELIVERIES = 'customer_review_deliveries';
 export const MODERATION_EVENTS = 'customer_review_moderation_events';
+export const REMINDERS = 'customer_review_reminders';
+export const REMINDER_SETTINGS = 'customer_review_reminder_settings';
 
 /** Public, token-authenticated resource used by the customer review page. Not a collection. */
 export const PUBLIC_RESOURCE = 'customerReviewLinks';
@@ -19,10 +21,14 @@ export const ADMIN_RESOURCE = 'customerReviewAdmin';
 export const ACL_SNIPPET = 'pm.customer-reviews';
 /** Front-desk subset: see review status and send/resend/regenerate invitations; no moderation, no revoke. */
 export const INVITATIONS_SNIPPET = 'pm.customer-reviews.invitations';
-export const INVITATION_ACTIONS = ['appointmentSummary', 'sendNow', 'resend', 'regenerate', 'manualLink', 'listReviews'];
+export const INVITATION_ACTIONS = ['appointmentSummary', 'sendNow', 'resend', 'regenerate', 'manualLink', 'listReviews', 'listReminders', 'retryReminder', 'reminderSettings'];
+/** Reminder management actions. retryReminder: Receptionist only when an Admin allows it in the reminder settings. */
+export const REMINDER_ACTIONS = ['listReminders', 'retryReminder', 'sendReminderNow', 'reminderSettings', 'updateReminderSettings'];
 
 /** Workflow node type registered by this plugin. */
 export const INSTRUCTION_TYPE = 'customerReviewInvitations';
+/** Workflow node type: send due review reminders (used in a schedule-triggered workflow). */
+export const REMINDER_INSTRUCTION_TYPE = 'customerReviewReminders';
 
 /**
  * The review token travels in this request header, never in the URL path or the JSON body:
