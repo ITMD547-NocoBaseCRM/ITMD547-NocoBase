@@ -298,16 +298,16 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
   const manageRow = (t) => h('div', { key: t.id, style: { borderBottom: '1px solid #f0f0f0', padding: '8px 0' } },
     editId === t.id
       ? h('div', null,
-        h(Space.Compact, { style: { width: '100%' } },
+        h(Space.Compact, { size: 'large', style: { width: '100%' } },
           h(Input, { value: editName, maxLength: 80, autoFocus: true, status: editErr ? 'error' : undefined, onChange: (e) => { setEditName(e.target.value); setEditErr(''); }, onPressEnter: () => renameTpl(t) }),
           h(Button, { type: 'primary', loading: busyId === t.id, onClick: () => renameTpl(t) }, 'Save'),
           h(Button, { onClick: () => setEditId(null) }, 'Cancel')),
         editErr && h('div', { style: { color: '#dc2626', fontSize: 12, marginTop: 4 } }, editErr))
       : h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' } },
         h('div', { style: { flex: '1 1 180px', minWidth: 0 } }, h('div', { style: { fontWeight: 600 } }, t.name), h('div', { style: { fontSize: 12, color: '#6b7280', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, t.body)),
-        h(Button, { onClick: () => { setEditId(t.id); setEditName(t.name); setEditErr(''); } }, 'Rename'),
-        h(Popconfirm, { title: 'Replace the text of "' + t.name + '" with the current message?', okText: 'Update', disabled: !body.trim(), onConfirm: () => tplCall('update', t.id, { body }, 'Updated "' + t.name + '".') }, h(Button, { disabled: !body.trim(), loading: busyId === t.id }, 'Update text')),
-        h(Popconfirm, { title: 'Delete "' + t.name + '"?', okText: 'Delete', okButtonProps: { danger: true }, onConfirm: () => tplCall('destroy', t.id, undefined, 'Deleted "' + t.name + '".') }, h(Button, { danger: true }, 'Delete'))));
+        h(Button, { size: 'large', onClick: () => { setEditId(t.id); setEditName(t.name); setEditErr(''); } }, 'Rename'),
+        h(Popconfirm, { title: 'Replace the text of "' + t.name + '" with the current message?', okText: 'Update', disabled: !body.trim(), onConfirm: () => tplCall('update', t.id, { body }, 'Updated "' + t.name + '".') }, h(Button, { size: 'large', disabled: !body.trim(), loading: busyId === t.id }, 'Update text')),
+        h(Popconfirm, { title: 'Delete "' + t.name + '"?', okText: 'Delete', okButtonProps: { danger: true }, onConfirm: () => tplCall('destroy', t.id, undefined, 'Deleted "' + t.name + '".') }, h(Button, { size: 'large', danger: true }, 'Delete'))));
   const manageList = templates.filter((t) => t.name.toLowerCase().includes(manageQ.trim().toLowerCase()));
 
   useEffect(() => { if (open) { setAudience(selected.length ? 'selected' : 'view'); setRecipients(null); } }, [open]);
@@ -388,17 +388,17 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
     h('div', null, h('div', { style: { fontWeight: 600, marginBottom: 6 } }, wantsEmail ? 'Message' + (wantsSms ? ' (the SMS gets the plain text)' : '') : 'Message'),
       templatesOk && h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
         h(Select, { showSearch: true, value: null, placeholder: 'Load template', style: { flex: '1 1 200px', minWidth: 0 }, optionFilterProp: 'label', notFoundContent: templates.length ? 'No matching templates' : 'No templates yet', options: templates.map((t) => ({ value: t.id, label: t.name })), onChange: applyTemplate }),
-        h(Button, { onClick: openSave, disabled: !body.trim() }, 'Save as template'),
-        h(Button, { onClick: () => { setManageQ(''); setEditId(null); setManageOpen(true); } }, 'Manage')),
+        h(Button, { size: 'large', onClick: openSave, disabled: !body.trim() }, 'Save as template'),
+        h(Button, { size: 'large', onClick: () => { setManageQ(''); setEditId(null); setManageOpen(true); } }, 'Manage')),
       templatesOk && h(Modal, { open: manageOpen, title: 'Manage templates', onCancel: () => setManageOpen(false), footer: null, destroyOnClose: true, width: 560 },
         h(Input, { allowClear: true, value: manageQ, placeholder: 'Search templates', onChange: (e) => setManageQ(e.target.value), style: { marginBottom: 8 } }),
         manageList.length ? h('div', { style: { maxHeight: '60vh', overflowY: 'auto' } }, manageList.map(manageRow))
           : h('div', { style: { color: '#6b7280', padding: '12px 0' } }, templates.length ? 'No matching templates' : 'No templates yet')),
       templatesOk && h(Modal, {
         open: saveOpen, title: 'Save as template', onCancel: () => setSaveOpen(false), destroyOnClose: true,
-        footer: [h(Button, { key: 'cancel', onClick: () => setSaveOpen(false) }, 'Cancel'),
-          saveDupe ? h(Button, { key: 'overwrite', type: 'primary', danger: true, loading: savingTpl, onClick: () => saveTemplate(saveDupe.id) }, 'Overwrite "' + saveDupe.name + '"')
-            : h(Button, { key: 'save', type: 'primary', loading: savingTpl, onClick: () => saveTemplate() }, 'Save')],
+        footer: [h(Button, { key: 'cancel', size: 'large', onClick: () => setSaveOpen(false) }, 'Cancel'),
+          saveDupe ? h(Button, { key: 'overwrite', size: 'large', type: 'primary', danger: true, loading: savingTpl, onClick: () => saveTemplate(saveDupe.id) }, 'Overwrite "' + saveDupe.name + '"')
+            : h(Button, { key: 'save', size: 'large', type: 'primary', loading: savingTpl, onClick: () => saveTemplate() }, 'Save')],
       },
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
           h('div', null, h('div', { style: { fontWeight: 600, marginBottom: 6 } }, 'Template name'),
