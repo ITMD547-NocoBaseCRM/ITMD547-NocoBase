@@ -242,6 +242,7 @@ test('customer messaging definitions are consistent: fields, workflow nodes and 
   assert.ok(code.includes(`"collection":"${m.MESSAGES_COLLECTION}"`) && code.includes(`"emailChannel":"${m.EMAIL_CHANNEL_NAME}"`), 'toolbar does not carry the messaging settings');
   assert.ok(!code.includes('/*CUSTOMER_MESSAGING*/'));
   assert.ok(code.includes(`"templatesCollection":"${m.TEMPLATES_COLLECTION}"`), 'toolbar does not carry the templates collection');
+  assert.ok(code.includes('const TEMPLATE_CAP = 50;') && code.includes('Save as template'), 'toolbar lacks the save-as-template control or the 50 cap');
   const templateFields = m.templatesCollectionDefinition().fields.map((f) => f.name);
   for (const name of ['name', 'body', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy']) assert.ok(templateFields.includes(name), `smsTemplates lacks ${name}`);
 });

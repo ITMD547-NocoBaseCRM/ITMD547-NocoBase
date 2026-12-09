@@ -170,13 +170,22 @@ function messagingConfig() {
   const m = require('./customer-messaging');
   return { collection: m.MESSAGES_COLLECTION, templatesCollection: m.TEMPLATES_COLLECTION, emailChannel: m.EMAIL_CHANNEL_NAME, pageTitle: m.MESSAGES_PAGE_TITLE };
 }
+// NocoBase refuses a RunJS source over 64 KiB (runjs-source-too-large), and the assembled toolbar is close to that, so
+// whole-line comments and leading indentation are dropped from what is sent. Line breaks are kept (no ASI changes) and
+// string/template literal contents are untouched (checked with a parser when this was added).
+const RUNJS_SOURCE_LIMIT = 64 * 1024;
+function compactForRunJs(code) {
+  return code.split('\n').filter((line) => !/^\s*\/\//.test(line)).map((line) => line.replace(/^\s+/, '')).join('\n');
+}
 function readToolbarScript() {
   const source = fs.readFileSync(TOOLBAR_SCRIPT_PATH, 'utf8');
   if (!source.includes(RULES_PLACEHOLDER)) throw new Error(`${TOOLBAR_SCRIPT_PATH} is missing the ${RULES_PLACEHOLDER} placeholder`);
   if (!MESSAGING_PLACEHOLDER.test(source)) throw new Error(`${TOOLBAR_SCRIPT_PATH} is missing the CUSTOMER_MESSAGING placeholder`);
-  return source
+  const code = compactForRunJs(source
     .replace(RULES_PLACEHOLDER, () => readRulesScriptForBrowser())
-    .replace(MESSAGING_PLACEHOLDER, () => `${JSON.stringify(messagingConfig())};`);
+    .replace(MESSAGING_PLACEHOLDER, () => `${JSON.stringify(messagingConfig())};`));
+  if (code.length > RUNJS_SOURCE_LIMIT) throw new Error(`the toolbar script is ${code.length} characters, over the ${RUNJS_SOURCE_LIMIT} NocoBase allows for one RunJS source`);
+  return code;
 }
 
 // Every customers field the rules and sorts reference, so a typo is caught by the tests instead of in the browser.

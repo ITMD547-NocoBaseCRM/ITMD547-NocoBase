@@ -125,6 +125,7 @@ const renderTemplate = (template, customer) => {
   return String(template || '').replace(/\{\{\s*(firstName|lastName|fullName)\s*\}\}/g, (_, key) => values[key]);
 };
 const SMS_LIMIT = 320;
+const TEMPLATE_CAP = 50; // most saved SMS templates (US-42); enforced here in the dialog
 const EMAIL_WRAP = (inner) => '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#111827;max-width:640px">' + inner + '</div>';
 const escapeHtml = (s) => String(s || '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const textToHtml = (s) => '<p>' + escapeHtml(s).replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br/>') + '</p>';
@@ -223,6 +224,13 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
   const [sending, setSending] = useState(false);
   const [emailChannelOk, setEmailChannelOk] = useState(null);
   const [templates, setTemplates] = useState([]);
+  const [templatesOk, setTemplatesOk] = useState(false); // false while loading or when the list cannot be read: the controls stay hidden
+  const [tplVersion, setTplVersion] = useState(0);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saveDupe, setSaveDupe] = useState(null);
+  const [savingTpl, setSavingTpl] = useState(false);
 
   // Saved templates for the "Load template" control. Reloaded on every open; if the collection is missing or the
   // user cannot read it, the control simply stays hidden.
@@ -232,11 +240,11 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
     (async () => {
       try {
         const r = await req(MSG.templatesCollection + ':list', { paginate: false, sort: ['name'], fields: ['id', 'name', 'body'] });
-        if (!cancelled) setTemplates(r.data || []);
-      } catch (e) { if (!cancelled) setTemplates([]); }
+        if (!cancelled) { setTemplates(r.data || []); setTemplatesOk(true); }
+      } catch (e) { if (!cancelled) { setTemplates([]); setTemplatesOk(false); } }
     })();
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, tplVersion]);
   // Fills the message with the template's text; {{firstName}} etc. stay literal for renderTemplate.
   const applyTemplate = (id) => {
     const t = templates.find((x) => x.id === id);
@@ -244,6 +252,28 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
     const fill = () => { setBody(t.body || ''); setBodyHtml(''); };
     if (body.trim() || bodyHtml.trim()) Modal.confirm({ title: 'Replace the current message?', content: 'Loading "' + t.name + '" replaces what you have typed.', okText: 'Replace', onOk: fill });
     else fill();
+  };
+
+  // "Save as template": saves the current message text (placeholders stay literal) under a name. A name that already
+  // exists asks to overwrite or rename; the 50-template cap blocks new names (overwriting is still allowed).
+  const cleanName = (s) => s.trim().replace(/\s+/g, ' ');
+  const atCap = templates.length >= TEMPLATE_CAP;
+  const openSave = () => { setSaveName(''); setSaveError(''); setSaveDupe(null); setSaveOpen(true); };
+  const saveTemplate = async (overwriteId) => {
+    const name = cleanName(saveName);
+    if (!name) { setSaveError('Enter a name for the template.'); return; }
+    if (!body.trim()) { setSaveError('The message is empty. Write a message before saving it as a template.'); return; }
+    const dupe = templates.find((t) => cleanName(t.name).toLowerCase() === name.toLowerCase());
+    if (dupe && overwriteId !== dupe.id) { setSaveError(''); setSaveDupe(dupe); return; }
+    if (!dupe && atCap) { setSaveError('Template limit of ' + TEMPLATE_CAP + ' reached. Delete a template or overwrite an existing one.'); return; }
+    setSavingTpl(true);
+    try {
+      if (dupe) await ctx.api.request({ url: MSG.templatesCollection + ':update', method: 'post', params: { filterByTk: dupe.id }, data: { name, body } });
+      else await ctx.api.request({ url: MSG.templatesCollection + ':create', method: 'post', data: { name, body } });
+      message.success(dupe ? 'Template "' + name + '" updated.' : 'Template "' + name + '" saved.');
+      setSaveOpen(false); setTplVersion((n) => n + 1);
+    } catch (e) { setSaveError('Could not save the template: ' + errText(e)); }
+    finally { setSavingTpl(false); }
   };
 
   useEffect(() => { if (open) { setAudience(selected.length ? 'selected' : 'view'); setRecipients(null); } }, [open]);
@@ -322,7 +352,23 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
     wantsEmail && h('div', null, h('div', { style: { fontWeight: 600, marginBottom: 6 } }, 'Subject (email)'),
       h(Input, { value: subject, maxLength: 150, onChange: (e) => setSubject(e.target.value), placeholder: 'We miss you, {{firstName}}!' })),
     h('div', null, h('div', { style: { fontWeight: 600, marginBottom: 6 } }, wantsEmail ? 'Message' + (wantsSms ? ' (the SMS gets the plain text)' : '') : 'Message'),
-      templates.length > 0 && h(Select, { showSearch: true, value: null, placeholder: 'Load template', style: { width: '100%', marginBottom: 8 }, optionFilterProp: 'label', options: templates.map((t) => ({ value: t.id, label: t.name })), onChange: applyTemplate }),
+      templatesOk && h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
+        h(Select, { showSearch: true, value: null, placeholder: 'Load template', style: { flex: '1 1 200px', minWidth: 0 }, optionFilterProp: 'label', notFoundContent: templates.length ? 'No matching templates' : 'No templates yet', options: templates.map((t) => ({ value: t.id, label: t.name })), onChange: applyTemplate }),
+        h(Button, { onClick: openSave, disabled: !body.trim() }, 'Save as template')),
+      templatesOk && h(Modal, {
+        open: saveOpen, title: 'Save as template', onCancel: () => setSaveOpen(false), destroyOnClose: true,
+        footer: [h(Button, { key: 'cancel', onClick: () => setSaveOpen(false) }, 'Cancel'),
+          saveDupe ? h(Button, { key: 'overwrite', type: 'primary', danger: true, loading: savingTpl, onClick: () => saveTemplate(saveDupe.id) }, 'Overwrite "' + saveDupe.name + '"')
+            : h(Button, { key: 'save', type: 'primary', loading: savingTpl, onClick: () => saveTemplate() }, 'Save')],
+      },
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+          h('div', null, h('div', { style: { fontWeight: 600, marginBottom: 6 } }, 'Template name'),
+            h(Input, { value: saveName, maxLength: 80, autoFocus: true, status: saveError ? 'error' : undefined, placeholder: 'e.g. Appointment Reminder', onChange: (e) => { setSaveName(e.target.value); setSaveError(''); setSaveDupe(null); }, onPressEnter: () => saveTemplate(saveDupe ? saveDupe.id : undefined) }),
+            saveError && h('div', { style: { color: '#dc2626', fontSize: 12, marginTop: 4 } }, saveError)),
+          saveDupe && h(Alert, { type: 'warning', showIcon: true, message: 'A template named "' + saveDupe.name + '" already exists.', description: 'Overwrite it with this message, or change the name above to save a new template.' }),
+          atCap && h(Alert, { type: 'warning', showIcon: true, message: 'Template limit of ' + TEMPLATE_CAP + ' reached.', description: 'New names cannot be saved. Overwrite an existing template or delete one first.' }),
+          wantsSms && body.length > SMS_LIMIT && h('div', { style: { color: '#dc2626', fontSize: 12 } }, 'This message is ' + body.length + ' characters, over the ' + SMS_LIMIT + '-character SMS limit. You will need to shorten it before sending.'),
+          h('div', { style: { fontSize: 12, color: '#6b7280' } }, 'Saves the message text as written. Placeholders such as {{firstName}} are kept and filled in for each customer when you send. (' + templates.length + ' of ' + TEMPLATE_CAP + ' templates used)'))),
       wantsEmail
         ? h(RichEditor, { html: bodyHtml, onChange: ({ html: nextHtml, text }) => { setBodyHtml(nextHtml); setBody(text.replace(/ /g, ' ').trim()); }, placeholder: 'Hi {{firstName}}, it has been a while since your last visit. Book this month and enjoy 15% off.' })
         : h(Input.TextArea, { value: body, rows: 5, onChange: (e) => { setBody(e.target.value); setBodyHtml(''); }, placeholder: 'Hi {{firstName}}, it has been a while since your last visit. Book this month and enjoy 15% off.' }),
