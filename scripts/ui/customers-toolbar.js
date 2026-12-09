@@ -19,7 +19,7 @@ try {
 
 const React = ctx.React; const antd = ctx.antd; const dayjs = ctx.dayjs;
 const { useState, useEffect, useRef } = React;
-const { Input, Select, DatePicker, Button, Space, Upload, message, Tooltip, Modal, Radio, Checkbox, Alert, Tag, Popover, Dropdown, Tabs } = antd;
+const { Input, Select, DatePicker, Button, Space, Upload, message, Tooltip, Modal, Radio, Checkbox, Alert, Tag, Popover, Dropdown, Tabs, Popconfirm } = antd;
 const h = React.createElement;
 const clean = (s) => String(s ?? '').replace(/^\{\{\s*t\(\s*["'](.*)["']\s*\)\s*\}\}$/, '$1');
 // Resolve the customers table on this page dynamically so the toolbar survives block uid changes. CFG.table is a last resort.
@@ -231,6 +231,12 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
   const [saveError, setSaveError] = useState('');
   const [saveDupe, setSaveDupe] = useState(null);
   const [savingTpl, setSavingTpl] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [manageQ, setManageQ] = useState('');
+  const [editId, setEditId] = useState(null);
+  const [editName, setEditName] = useState('');
+  const [editErr, setEditErr] = useState('');
+  const [busyId, setBusyId] = useState(null);
 
   // Saved templates for the "Load template" control. Reloaded on every open; if the collection is missing or the
   // user cannot read it, the control simply stays hidden.
@@ -265,7 +271,7 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
     if (!body.trim()) { setSaveError('The message is empty. Write a message before saving it as a template.'); return; }
     const dupe = templates.find((t) => cleanName(t.name).toLowerCase() === name.toLowerCase());
     if (dupe && overwriteId !== dupe.id) { setSaveError(''); setSaveDupe(dupe); return; }
-    if (!dupe && atCap) { setSaveError('Template limit of ' + TEMPLATE_CAP + ' reached. Delete a template or overwrite an existing one.'); return; }
+    if (!dupe && atCap) { setSaveError('Use an existing name to overwrite it, or delete a template first.'); return; }
     setSavingTpl(true);
     try {
       if (dupe) await ctx.api.request({ url: MSG.templatesCollection + ':update', method: 'post', params: { filterByTk: dupe.id }, data: { name, body } });
@@ -275,6 +281,34 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
     } catch (e) { setSaveError('Could not save the template: ' + errText(e)); }
     finally { setSavingTpl(false); }
   };
+
+  // "Manage": rename, update the text of (with the current message), or delete a saved template. Deleting never touches
+  // the message being written. A rename may not reuse another template's name.
+  const tplCall = async (action, id, data, done) => {
+    setBusyId(id);
+    try { await ctx.api.request({ url: MSG.templatesCollection + ':' + action, method: 'post', params: { filterByTk: id }, data }); message.success(done); setTplVersion((n) => n + 1); return true; }
+    catch (e) { message.error(errText(e)); return false; } finally { setBusyId(null); }
+  };
+  const renameTpl = async (t) => {
+    const name = cleanName(editName);
+    if (!name) { setEditErr('Enter a name.'); return; }
+    if (templates.some((x) => x.id !== t.id && cleanName(x.name).toLowerCase() === name.toLowerCase())) { setEditErr('Another template already has this name.'); return; }
+    if (await tplCall('update', t.id, { name }, 'Renamed to "' + name + '".')) setEditId(null);
+  };
+  const manageRow = (t) => h('div', { key: t.id, style: { borderBottom: '1px solid #f0f0f0', padding: '8px 0' } },
+    editId === t.id
+      ? h('div', null,
+        h(Space.Compact, { style: { width: '100%' } },
+          h(Input, { value: editName, maxLength: 80, autoFocus: true, status: editErr ? 'error' : undefined, onChange: (e) => { setEditName(e.target.value); setEditErr(''); }, onPressEnter: () => renameTpl(t) }),
+          h(Button, { type: 'primary', loading: busyId === t.id, onClick: () => renameTpl(t) }, 'Save'),
+          h(Button, { onClick: () => setEditId(null) }, 'Cancel')),
+        editErr && h('div', { style: { color: '#dc2626', fontSize: 12, marginTop: 4 } }, editErr))
+      : h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' } },
+        h('div', { style: { flex: '1 1 180px', minWidth: 0 } }, h('div', { style: { fontWeight: 600 } }, t.name), h('div', { style: { fontSize: 12, color: '#6b7280', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, t.body)),
+        h(Button, { onClick: () => { setEditId(t.id); setEditName(t.name); setEditErr(''); } }, 'Rename'),
+        h(Popconfirm, { title: 'Replace the text of "' + t.name + '" with the current message?', okText: 'Update', disabled: !body.trim(), onConfirm: () => tplCall('update', t.id, { body }, 'Updated "' + t.name + '".') }, h(Button, { disabled: !body.trim(), loading: busyId === t.id }, 'Update text')),
+        h(Popconfirm, { title: 'Delete "' + t.name + '"?', okText: 'Delete', okButtonProps: { danger: true }, onConfirm: () => tplCall('destroy', t.id, undefined, 'Deleted "' + t.name + '".') }, h(Button, { danger: true }, 'Delete'))));
+  const manageList = templates.filter((t) => t.name.toLowerCase().includes(manageQ.trim().toLowerCase()));
 
   useEffect(() => { if (open) { setAudience(selected.length ? 'selected' : 'view'); setRecipients(null); } }, [open]);
   // Load the recipients' contact details (only id, names, email, phone) for the chosen audience.
@@ -354,7 +388,12 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
     h('div', null, h('div', { style: { fontWeight: 600, marginBottom: 6 } }, wantsEmail ? 'Message' + (wantsSms ? ' (the SMS gets the plain text)' : '') : 'Message'),
       templatesOk && h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
         h(Select, { showSearch: true, value: null, placeholder: 'Load template', style: { flex: '1 1 200px', minWidth: 0 }, optionFilterProp: 'label', notFoundContent: templates.length ? 'No matching templates' : 'No templates yet', options: templates.map((t) => ({ value: t.id, label: t.name })), onChange: applyTemplate }),
-        h(Button, { onClick: openSave, disabled: !body.trim() }, 'Save as template')),
+        h(Button, { onClick: openSave, disabled: !body.trim() }, 'Save as template'),
+        h(Button, { onClick: () => { setManageQ(''); setEditId(null); setManageOpen(true); } }, 'Manage')),
+      templatesOk && h(Modal, { open: manageOpen, title: 'Manage templates', onCancel: () => setManageOpen(false), footer: null, destroyOnClose: true, width: 560 },
+        h(Input, { allowClear: true, value: manageQ, placeholder: 'Search templates', onChange: (e) => setManageQ(e.target.value), style: { marginBottom: 8 } }),
+        manageList.length ? h('div', { style: { maxHeight: '60vh', overflowY: 'auto' } }, manageList.map(manageRow))
+          : h('div', { style: { color: '#6b7280', padding: '12px 0' } }, templates.length ? 'No matching templates' : 'No templates yet')),
       templatesOk && h(Modal, {
         open: saveOpen, title: 'Save as template', onCancel: () => setSaveOpen(false), destroyOnClose: true,
         footer: [h(Button, { key: 'cancel', onClick: () => setSaveOpen(false) }, 'Cancel'),
