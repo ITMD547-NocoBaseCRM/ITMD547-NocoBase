@@ -5,6 +5,7 @@ import {
   isValidEmail, isValidIdempotencyKey, isWellFormedToken, normalizeEmail, onlineAvailability, parseCustomerInput,
   phoneKey, priceSummary, profileUpdates, sameHash, technicianName,
 } from './core';
+import { LOOKUP_REPLY, contactMatches, normalizeReference, parseContact } from './lookup';
 import { BookingMailer } from './mailer';
 
 /**
@@ -776,6 +777,61 @@ ${options.policyText ? `<p style="font-size:13px;color:#5c4a45">${escapeHtml(opt
 
   private closedError(cutoff: number, phone: string) {
     return new BookingError('closed', `Online changes close ${cutoff} hours before the appointment. Please call us${phone ? ` at ${phone}` : ''} to cancel or reschedule.`, 409);
+  }
+
+  /**
+   * "Manage My Appointment" on the welcome page. The customer gives the booking reference and the email or phone
+   * used for the booking. The reply is always the same (nothing about the booking is revealed, and it doesn't say
+   * whether anything matched). When reference and contact match an online booking that can still be managed, a new
+   * management link is emailed to the address on the customer record, never to an address typed in the form.
+   * The new link replaces the previous one (only one link hash is stored per booking).
+   */
+  async requestManageLink(input: { reference?: unknown; contact?: unknown }) {
+    const reference = normalizeReference(input?.reference);
+    const contact = parseContact(input?.contact);
+    if (!reference || !contact) {
+      throw new BookingError('invalid', 'Enter your booking reference (for example BW-7KQ4MZ) and the email or phone number you booked with.', 422, {
+        ...(reference ? {} : { reference: 'Enter the reference from your confirmation, e.g. BW-7KQ4MZ.' }),
+        ...(contact ? {} : { contact: 'Enter the email address or phone number you booked with.' }),
+      });
+    }
+    // Done after replying, so the response time doesn't reveal whether anything matched.
+    setTimeout(() => {
+      this.sendManageLink(reference, contact).catch((error) => this.app.logger.warn('online-booking: manage-link request failed', { error: error instanceof Error ? error.message : 'unknown error' }));
+    }, 0);
+    return LOOKUP_REPLY;
+  }
+
+  private async sendManageLink(reference: string, contact: ReturnType<typeof parseContact> & object) {
+    const booking = plain(await this.repo('onlineBookings').findOne({ filter: { reference } }));
+    if (!booking?.appointmentId) return;
+    const customer = plain(await this.repo('customers').findOne({ filterByTk: booking.customerId, fields: ['id', 'email', 'phone', 'firstName', 'status'] }));
+    if (!customer || customer.status === 'blocked' || !contactMatches(contact, customer)) return;
+    const to = normalizeEmail(customer.email);
+    if (!isValidEmail(to)) return;
+    const appointment = plain(await this.repo('appointments').findOne({ filterByTk: booking.appointmentId, fields: ['id', 'endTime', 'status'] }));
+    if (!appointment || new Date(appointment.endTime).getTime() < Date.now() - 24 * 3600 * 1000) return;
+    const suppressed = await this.repo('communication_suppressions').findOne({ filter: { customerId: customer.id, active: { $ne: false }, channel: { $in: ['email', 'all'] }, purpose: { $in: ['transactional', 'all'] } } });
+    if (suppressed) return;
+    const token = generateToken();
+    const options = await this.onlineOptions();
+    const detail = await this.bookingDetail(booking);
+    const when = detail.startTime ? this.formatWhen(detail.startTime, detail.timeZone) : '';
+    const manageUrl = `${this.baseUrl()}/booking/manage#t=${token}`;
+    const first = customer.firstName || 'there';
+    const lines = [
+      `Hi ${first},`, '', `Here is a new link to view, reschedule or cancel your appointment ${reference}${when ? ` on ${when}` : ''}:`, manageUrl, '',
+      'Links sent earlier for this booking no longer work.', "If you didn't ask for this, you can ignore this email.",
+    ];
+    const contactLine = [options.businessPhone, options.businessEmail, options.businessAddress].filter(Boolean).join(' · ');
+    const text = [...lines, ...(contactLine ? ['', contactLine] : []), '', options.businessName].join('\n');
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#2b1d1a;max-width:560px"><p>Hi ${escapeHtml(first)},</p><p>Here is a new link to view, reschedule or cancel your appointment <strong>${escapeHtml(reference)}</strong>${when ? ` on ${escapeHtml(when)}` : ''}.</p>
+<p><a href="${escapeHtml(manageUrl)}" style="background:#8a4b3c;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Manage my appointment</a></p>
+<p style="font-size:13px;color:#5c4a45">Links sent earlier for this booking no longer work. If you didn't ask for this, you can ignore this email.</p>${contactLine ? `<p style="font-size:13px">${escapeHtml(contactLine)}</p>` : ''}<p>${escapeHtml(options.businessName)}</p></div>`;
+    // Email first, then switch the stored hash: a failed email never leaves the customer without a working link.
+    await this.mailer.send({ to: to as string, subject: `Manage your ${options.businessName} appointment (${reference})`, text, html, messageId: `<${reference}.${Date.now()}@online-booking>`, entityRef: reference });
+    const expires = new Date(Math.max(new Date(appointment.endTime).getTime() + 30 * 24 * 3600 * 1000, Date.now() + 24 * 3600 * 1000));
+    await this.db.getModel('onlineBookings').update({ manageTokenHash: hashSecret(token, this.secret), manageTokenExpiresAt: expires }, { where: { id: booking.id } });
   }
 
   async manage(token: unknown) {

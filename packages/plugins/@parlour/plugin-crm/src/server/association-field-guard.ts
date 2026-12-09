@@ -51,25 +51,37 @@ export function associationFieldGuard(app: any) {
       return result;
     };
 
-    const clean = (record: any, coll: any, depth: number) => {
+    // Returns the record unchanged (the original model, if it was one) unless something had to be removed. Other
+    // middlewares run after this one and may need the models (e.g. the data source manager calls
+    // item.isMainRecord() on dataSources:list), so records are only turned into plain objects when trimmed.
+    const clean = (record: any, coll: any, depth: number): any => {
       if (!record || typeof record !== 'object' || depth > 6) return record;
       const plain = typeof record.toJSON === 'function' ? record.toJSON() : record;
+      let changed = false;
       for (const key of Object.keys(plain)) {
-        const field = coll.getField(key);
+        const field = coll.getField?.(key);
         if (!field || !field.target) continue;
         const target = db.getCollection(field.target);
         if (!target) continue;
         const allowed = allowedFor(target.name);
-        if (!allowed.readable) { delete plain[key]; continue; }
+        if (!allowed.readable) { delete plain[key]; changed = true; continue; }
         const trim = (r: any) => {
           if (!r || typeof r !== 'object') return r;
-          const obj = clean(r, target, depth + 1);
-          if (allowed.fields) for (const k of Object.keys(obj)) if (!ALWAYS.has(k) && !allowed.fields.has(k)) delete obj[k];
+          let obj = clean(r, target, depth + 1);
+          if (obj !== r) changed = true;
+          if (allowed.fields) {
+            const extra = Object.keys(typeof obj.toJSON === 'function' ? obj.toJSON() : obj).filter((k) => !ALWAYS.has(k) && !allowed.fields!.has(k));
+            if (extra.length) {
+              if (typeof obj.toJSON === 'function') obj = obj.toJSON();
+              for (const k of extra) delete obj[k];
+              changed = true;
+            }
+          }
           return obj;
         };
         plain[key] = Array.isArray(plain[key]) ? plain[key].map(trim) : trim(plain[key]);
       }
-      return plain;
+      return changed ? plain : record;
     };
 
     const body = ctx.body;

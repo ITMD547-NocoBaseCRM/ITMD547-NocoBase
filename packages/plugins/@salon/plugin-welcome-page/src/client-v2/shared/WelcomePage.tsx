@@ -14,7 +14,7 @@ import {
   ScissorsIcon,
   ShieldIcon,
 } from './icons';
-import { SIGN_IN_PATH } from './session';
+import { BOOKING_PATH, MANAGE_BOOKING_PATH, SIGN_IN_PATH } from './session';
 import { welcomeStyles } from './styles';
 
 type T = (key: string) => string;
@@ -37,7 +37,7 @@ const FEATURES: { title: string; text: string; Icon: ComponentType }[] = [
   { title: 'Employee scheduling', text: 'Plan shifts and availability for the whole team.', Icon: ScheduleIcon },
 ];
 
-export function WelcomeHeader() {
+export function WelcomeHeader({ t }: { t: T }) {
   return (
     <header className="swp-header">
       <span className="swp-brand">
@@ -45,18 +45,38 @@ export function WelcomeHeader() {
 
         <span className="swp-brand-name">{brandName}</span>
       </span>
+      <nav className="swp-header-nav" aria-label={t('Staff')}>
+        <StaffLoginButton t={t} />
+      </nav>
     </header>
   );
 }
 
+/** Employee sign-in (Clerk). Kept apart from the customer actions: in the header, with a lock icon and its own style. */
 export function StaffLoginButton({ t }: { t: T }) {
   return (
-    <Link className="swp-cta" to={SIGN_IN_PATH}>
+    <Link className="swp-staff" to={SIGN_IN_PATH} aria-label={t('Staff Login (for salon employees)')}>
+      <ShieldIcon />
       {t('Staff Login')}
-      <span className="swp-cta-arrow">
-        <ArrowIcon />
-      </span>
     </Link>
+  );
+}
+
+/** Customer actions: book (primary) and manage an existing booking (secondary). Both are public pages. */
+export function CustomerActions({ t }: { t: T }) {
+  return (
+    <>
+      <Link className="swp-cta" to={BOOKING_PATH}>
+        <CalendarIcon />
+        {t('Book an Appointment')}
+        <span className="swp-cta-arrow">
+          <ArrowIcon />
+        </span>
+      </Link>
+      <Link className="swp-cta swp-cta-secondary" to={MANAGE_BOOKING_PATH}>
+        {t('Manage My Appointment')}
+      </Link>
+    </>
   );
 }
 
@@ -75,12 +95,9 @@ export function Hero({ t }: { t: T }) {
           )}
         </p>
         <div className="swp-actions swp-reveal swp-delay-4">
-          <StaffLoginButton t={t} />
-          <span className="swp-note">
-            <ShieldIcon />
-            {t('For authorized salon staff')}
-          </span>
+          <CustomerActions t={t} />
         </div>
+        <p className="swp-note swp-reveal swp-delay-4">{t('No account needed to book. Salon employees: use Staff Login at the top of the page.')}</p>
       </div>
       <div className="swp-visual" aria-hidden="true">
         <span className="swp-orb swp-orb-1" />
@@ -142,7 +159,7 @@ export function WelcomePage() {
       <a className="swp-skip" href="#swp-main">
         {t('Skip to content')}
       </a>
-      <WelcomeHeader />
+      <WelcomeHeader t={t} />
       <main id="swp-main" className="swp-main" tabIndex={-1}>
         <Hero t={t} />
         <FeatureGrid t={t} />
