@@ -118,6 +118,21 @@ function templatesCollectionDefinition() {
   };
 }
 
+// Who may use saved SMS templates (US-42, decided with Sandra): Manager, Admin and Reception can load, save, rename,
+// update and delete them; every other role (Staff Tech `r_staff`, `member`, ...) has no access. This is the one place
+// to change that list; `node scripts/apply-sms-template-permissions.js` writes
+// it into the NocoBase access rules, which the API enforces whatever the UI shows.
+const TEMPLATE_ROLES = ['admin', 'manager', 'r_receptionist'];
+const TEMPLATE_VIEW_FIELDS = ['id', 'name', 'body', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
+function templateRoleActions() {
+  return [
+    { name: 'view', fields: TEMPLATE_VIEW_FIELDS },
+    { name: 'create', fields: ['name', 'body'] },
+    { name: 'update', fields: ['name', 'body'] },
+    { name: 'destroy', fields: [] },
+  ];
+}
+
 // Variables available to the workflow nodes: {{$context.data.<field>}} is the new customerMessages row.
 const v = (field) => `{{$context.data.${field}}}`;
 
@@ -283,6 +298,7 @@ module.exports = {
   SMS_WEBHOOK_PLACEHOLDER,
   STATUSES,
   TEMPLATES_COLLECTION,
+  TEMPLATE_ROLES,
   deliveryWorkflowDefinition,
   deliveryWorkflowNodes,
   emailEnvelope,
@@ -291,5 +307,6 @@ module.exports = {
   renderTemplate,
   smsNodeConfig,
   systemFields,
+  templateRoleActions,
   templatesCollectionDefinition,
 };

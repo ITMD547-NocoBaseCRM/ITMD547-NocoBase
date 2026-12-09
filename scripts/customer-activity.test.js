@@ -272,3 +272,10 @@ test('the rules script works when evaluated as browser code (no module, no requi
   // Objects from another vm context are never reference-equal, so compare their JSON.
   assert.equal(flat(sandbox.__out.filter({ activity: 'repeat', months: 3, now: NOW })), flat({ visitCount: { $gte: 2 } }));
 });
+
+test('saved SMS templates are open to Admin, Manager and Reception only, with full actions', () => {
+  const m = require('./customer-messaging');
+  assert.deepEqual([...m.TEMPLATE_ROLES].sort(), ['admin', 'manager', 'r_receptionist']);
+  assert.deepEqual(m.templateRoleActions().map((a) => a.name), ['view', 'create', 'update', 'destroy']);
+  assert.ok(!m.TEMPLATE_ROLES.includes('r_staff'), 'Staff Tech must not have access');
+});
