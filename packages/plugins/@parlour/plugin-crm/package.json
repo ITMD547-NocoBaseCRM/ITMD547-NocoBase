@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "main": "dist/server/index.js",
   "dependencies": {
-    "mssql": "^12.7.2"
+    "mssql": "^12.7.2",
+    "stripe": "23.3.0"
   },
   "peerDependencies": {
     "@nocobase/client": "2.x",
