@@ -18,6 +18,14 @@ export class PluginCrmClient extends Plugin {
       aclSnippet: 'pm.attendance-settings',
       componentLoader: () => import('./attendance/AttendanceSettingsV1'),
     });
+    // Settings → Payment Settings (`pm.payment-settings`): Admin and Manager (Manager's `pm.*` allows it; the
+    // paymentAdmin API checks the role on the server).
+    this.app.pluginSettingsManager.add('payment-settings', {
+      title: 'Payment Settings',
+      icon: 'CreditCardOutlined',
+      aclSnippet: 'pm.payment-settings',
+      componentLoader: () => import('./payments/PaymentSettingsV1'),
+    });
     this.app.router.add('attendance-kiosk', {
       path: '/attendance-kiosk',
       skipAuthCheck: true,

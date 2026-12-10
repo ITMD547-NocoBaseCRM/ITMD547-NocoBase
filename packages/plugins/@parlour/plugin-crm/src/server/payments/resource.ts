@@ -1,0 +1,111 @@
+import type { Application } from '@nocobase/server';
+import { PAYMENT_TABLES } from './schema';
+import { PaymentError, PaymentService } from './service';
+
+/**
+ * HTTP entry points for payments.
+ * - POST <api>/stripe/webhook: Stripe only. Registered before NocoBase's body parser and limited to that one path,
+ *   so the exact raw body reaches signature verification; no session, no ACL, no other route affected.
+ * - appointmentPayments:* (signed in; Admin / Manager / Receptionist, checked in the service): checkout panel,
+ *   cash / other payments, payment links.
+ * - paymentAdmin:* (Admin / Manager): settings and refunds.
+ * - The payment tables themselves are closed to the generic collection API for every role.
+ */
+
+const MAX_WEBHOOK_BYTES = 1024 * 1024;
+
+function readRaw(req: any): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_WEBHOOK_BYTES) {
+        reject(Object.assign(new Error('too large'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+export function registerPayments(app: Application, service: () => PaymentService) {
+  const apiBase = ((process.env.API_BASE_PATH || '/api/').replace(/\/?$/, '/')) as string;
+  const webhookPath = `${apiBase}stripe/webhook`;
+
+  app.use(
+    async (ctx: any, next: any) => {
+      if (ctx.path !== webhookPath) return next();
+      ctx.set('Cache-Control', 'no-store');
+      if (ctx.method !== 'POST') {
+        ctx.status = 405;
+        ctx.body = { error: 'method_not_allowed' };
+        return;
+      }
+      if (!String(ctx.get('content-type') || '').startsWith('application/json')) {
+        ctx.status = 400;
+        ctx.body = { error: 'malformed' };
+        return;
+      }
+      let raw: Buffer;
+      try {
+        raw = await readRaw(ctx.req);
+      } catch (error: any) {
+        ctx.status = error?.status || 400;
+        ctx.body = { error: 'malformed' };
+        return;
+      }
+      const result = await service().handleWebhook(raw, ctx.get('stripe-signature') || undefined);
+      ctx.status = result.status;
+      ctx.body = result.body;
+    },
+    { tag: 'stripeWebhook', after: 'logger', before: 'bodyParser' },
+  );
+
+  const values = (ctx: any) => ({ ...(ctx.action?.params || {}), ...(ctx.action?.params?.values || {}) });
+  const run = (handler: (ctx: any) => Promise<any>) => async (ctx: any, next: any) => {
+    try {
+      ctx.body = await handler(ctx);
+    } catch (error: any) {
+      const known = error instanceof PaymentError ? error : null;
+      if (!known) app.logger.error('payments: request failed', { action: ctx.action?.actionName, error: error instanceof Error ? error.message : 'unknown error' });
+      ctx.throw(known ? known.status : 500, known ? known.message : 'The payment service is temporarily unavailable. Please try again.', { code: known ? known.code : 'error' });
+    }
+    await next();
+  };
+  const s = service;
+
+  app.resourceManager.define({
+    name: 'appointmentPayments',
+    actions: {
+      summary: run((ctx) => s().deskSummary(ctx, values(ctx).appointmentId)),
+      recordManual: run((ctx) => s().recordManualPayment(ctx, values(ctx))),
+      createLink: run((ctx) => s().createPaymentLink(ctx, values(ctx))),
+    },
+  });
+  app.acl.allow('appointmentPayments', ['summary', 'recordManual', 'createLink'], 'loggedIn');
+
+  app.resourceManager.define({
+    name: 'paymentAdmin',
+    actions: {
+      getSettings: run((ctx) => s().getSettings(ctx)),
+      updateSettings: run((ctx) => s().updateSettings(ctx, values(ctx))),
+      refund: run((ctx) => s().refund(ctx, values(ctx))),
+    },
+  });
+  app.acl.allow('paymentAdmin', ['getSettings', 'updateSettings', 'refund'], 'loggedIn');
+
+  // Internal payment tables: never through the generic collection API (attempts hold checkout links, events and
+  // audit rows are internal). Admin / Manager see their content through the actions above.
+  app.acl.use(
+    async (ctx: any, next: any) => {
+      const resource = ctx.permission?.resourceName;
+      if (resource && PAYMENT_TABLES.includes(String(resource).split('.')[0])) ctx.throw(403, 'No permissions');
+      await next();
+    },
+    { tag: 'payment-tables-guard', before: 'allow-manager' },
+  );
+}

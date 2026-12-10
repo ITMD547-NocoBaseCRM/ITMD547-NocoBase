@@ -138,3 +138,19 @@ describe('display helpers', () => {
     expect(priceSummary([{ price: 45 }, { price: 19.99 }, { price: null, included: true }])).toEqual({ total: 64.99, includedCount: 1 });
   });
 });
+
+import { openSecret, sealSecret, totalCents } from '../core';
+describe('online payment helpers', () => {
+  it('seals and opens a token only with the same key', () => {
+    const sealed = sealSecret('abc123', 'key1');
+    expect(sealed).not.toContain('abc123');
+    expect(openSecret(sealed, 'key1')).toBe('abc123');
+    expect(openSecret(sealed, 'key2')).toBeNull();
+    expect(openSecret('garbage', 'key1')).toBeNull();
+  });
+  it('totals prices in exact cents and refuses unpriced lines', () => {
+    expect(totalCents([{ price: 75 }, { price: 0.1 }, { price: 0.2 }])).toBe(7530);
+    expect(totalCents([{ price: 75 }, { price: null, included: true }])).toBe(7500);
+    expect(totalCents([{ price: 75 }, { price: null }])).toBeNull();
+  });
+});

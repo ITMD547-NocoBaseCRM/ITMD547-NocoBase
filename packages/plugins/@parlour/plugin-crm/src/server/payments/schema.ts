@@ -1,0 +1,117 @@
+import type { Application } from '@nocobase/server';
+
+/**
+ * Payment schema (idempotent, run on every start; never drops or rewrites anything).
+ * - New plugin tables (collections/payment-*.ts) are created when missing, plus the settings row.
+ * - The existing UI collection `payments` gets the provider fields it lacks, added through NocoBase's own field
+ *   repository so they appear in the collection manager; existing fields and values are left as they are.
+ * - `appointments.paymentStatus`: the appointment's overall payment state (financial: hidden from Staff).
+ * - Partial unique indexes stop the same Stripe payment or refund from being recorded twice.
+ */
+
+export const PAYMENT_TABLES = ['paymentSettings', 'paymentAttempts', 'paymentRefunds', 'paymentWebhookEvents', 'paymentAuditEvents'];
+
+const str = (name: string, title: string) => ({ name, type: 'string', interface: 'input', uiSchema: { type: 'string', title, 'x-component': 'Input' } });
+const PAYMENT_FIELDS: any[] = [
+  { name: 'currency', type: 'string', interface: 'input', defaultValue: 'usd', uiSchema: { type: 'string', title: 'Currency', 'x-component': 'Input' } },
+  {
+    name: 'paymentProvider', type: 'string', interface: 'select',
+    uiSchema: { type: 'string', title: 'Provider', 'x-component': 'Select', enum: [{ value: 'manual', label: 'Recorded manually' }, { value: 'stripe', label: 'Stripe' }] },
+  },
+  str('providerCheckoutId', 'Stripe Checkout Session'),
+  str('providerPaymentIntentId', 'Stripe PaymentIntent'),
+  str('providerChargeId', 'Stripe charge'),
+  str('providerRefundId', 'Stripe refund'),
+  { name: 'processingFee', type: 'double', interface: 'number', uiSchema: { type: 'number', title: 'Processing fee', 'x-component': 'InputNumber', 'x-component-props': { precision: 2 } } },
+  { name: 'receiptUrl', type: 'string', interface: 'url', uiSchema: { type: 'string', title: 'Receipt', 'x-component': 'Input.URL' } },
+  str('cardBrand', 'Card brand'),
+  str('cardLast4', 'Card last 4'),
+  { name: 'paymentAttemptId', type: 'bigInt', interface: 'integer', uiSchema: { type: 'number', title: 'Payment attempt', 'x-component': 'InputNumber' } },
+  { name: 'refundOfPaymentId', type: 'bigInt', interface: 'integer', uiSchema: { type: 'number', title: 'Refund of payment', 'x-component': 'InputNumber' } },
+  str('idempotencyKey', 'Submission key'),
+];
+const APPOINTMENT_FIELDS: any[] = [
+  {
+    name: 'paymentStatus', type: 'string', interface: 'select',
+    uiSchema: {
+      type: 'string', title: 'Payment status', 'x-component': 'Select',
+      enum: [
+        { value: 'not_required', label: 'Nothing to pay' }, { value: 'unpaid', label: 'Unpaid' }, { value: 'pending', label: 'Payment pending', color: 'gold' },
+        { value: 'partially_paid', label: 'Partially paid', color: 'orange' }, { value: 'paid', label: 'Paid', color: 'green' },
+        { value: 'partially_refunded', label: 'Partially refunded', color: 'purple' }, { value: 'refunded', label: 'Refunded', color: 'purple' },
+      ],
+    },
+  },
+];
+// New options on existing select fields (existing options are kept as they are).
+const ENUM_ADDITIONS: Record<string, Record<string, any[]>> = {
+  payments: {
+    paymentMethod: [{ value: 'onlineCard', label: 'Online card (Stripe)' }],
+    paymentType: [{ value: 'package', label: 'Package' }],
+  },
+};
+
+async function addMissingFields(app: Application, collectionName: string, defs: any[]) {
+  const db: any = app.db;
+  const repo = db.getRepository('fields');
+  const existing = new Set((await repo.find({ filter: { collectionName }, fields: ['name'] })).map((f: any) => f.get('name')));
+  for (const def of defs) {
+    if (existing.has(def.name)) continue;
+    await repo.create({ values: { ...def, collectionName }, context: {} });
+    app.logger.info(`payments: added field ${collectionName}.${def.name}`);
+  }
+  // Make sure each column exists (the field repository normally adds it; this covers older setups).
+  const collection = db.getCollection(collectionName);
+  if (!collection) return;
+  const table = await db.sequelize.getQueryInterface().describeTable(collection.getTableNameWithSchema());
+  for (const def of defs) {
+    const field = collection.getField(def.name);
+    const column = field?.columnName?.() || def.name;
+    if (!table[column] && field) {
+      await db.sequelize.getQueryInterface().addColumn(collection.getTableNameWithSchema(), column, field.toSequelize ? field.toSequelize() : { type: field.dataType });
+      app.logger.info(`payments: added column ${collectionName}.${column}`);
+    }
+  }
+}
+
+async function addEnumOptions(app: Application) {
+  const repo: any = app.db.getRepository('fields');
+  for (const [collectionName, fields] of Object.entries(ENUM_ADDITIONS)) {
+    for (const [name, options] of Object.entries(fields)) {
+      const field = await repo.findOne({ filter: { collectionName, name } });
+      if (!field) continue;
+      const uiSchema = field.get('uiSchema') || field.get('options')?.uiSchema || {};
+      const current: any[] = Array.isArray(uiSchema.enum) ? uiSchema.enum : [];
+      const missing = options.filter((o) => !current.some((c: any) => c.value === o.value));
+      if (!missing.length) continue;
+      await repo.update({ filter: { collectionName, name }, values: { uiSchema: { ...uiSchema, enum: [...current, ...missing] } }, context: {} });
+      app.logger.info(`payments: added ${missing.map((o) => o.value).join(', ')} to ${collectionName}.${name}`);
+    }
+  }
+}
+
+export async function ensurePaymentSchema(app: Application) {
+  const db: any = app.db;
+  for (const name of PAYMENT_TABLES) {
+    const collection = db.getCollection(name);
+    if (collection && !(await collection.existsInDb())) {
+      await collection.sync();
+      app.logger.info(`payments: created the ${name} table`);
+    }
+  }
+  const settings = db.getRepository('paymentSettings');
+  if (settings && !(await settings.findOne({}))) await settings.create({ values: {} });
+
+  if (db.getCollection('payments')) {
+    await addMissingFields(app, 'payments', PAYMENT_FIELDS);
+    await addEnumOptions(app);
+    const t = db.getCollection('payments').quotedTableName();
+    // The same Stripe payment / refund can only be recorded once; cash submissions are deduplicated by their key.
+    await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS payments_provider_pi_uq ON ${t} ("providerPaymentIntentId") WHERE "providerPaymentIntentId" IS NOT NULL AND status = 'paid'`);
+    await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS payments_provider_refund_uq ON ${t} ("providerRefundId") WHERE "providerRefundId" IS NOT NULL`);
+    await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS payments_idempotency_uq ON ${t} ("idempotencyKey") WHERE "idempotencyKey" IS NOT NULL`);
+  } else {
+    app.logger.warn('payments: the payments collection was not found; payment recording is unavailable.');
+  }
+  if (db.getCollection('appointments')) await addMissingFields(app, 'appointments', APPOINTMENT_FIELDS);
+}

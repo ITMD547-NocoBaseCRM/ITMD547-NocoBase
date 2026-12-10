@@ -22,8 +22,10 @@ export default defineCollection({
     { type: 'json', name: 'submittedDetails' },
     { type: 'string', name: 'manageTokenHash', index: true },
     { type: 'date', name: 'manageTokenExpiresAt' },
-    // booked | changeRequested
+    // booked | changeRequested | cancelled | awaiting_payment | payment_expired | payment_failed | payment_exception
     { type: 'string', name: 'status', defaultValue: 'booked' },
+    // Pay-online bookings: the management token, encrypted (AES-GCM, APP_KEY), until the confirmation email is sent.
+    { type: 'text', name: 'pendingManageToken' },
     { type: 'boolean', name: 'policyAcknowledged', defaultValue: false },
     { type: 'date', name: 'notifiedAt' },
     { type: 'date', name: 'confirmationSentAt' },

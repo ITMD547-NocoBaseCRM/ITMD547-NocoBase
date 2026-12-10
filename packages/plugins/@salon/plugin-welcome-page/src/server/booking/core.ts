@@ -1,6 +1,6 @@
 // Public online booking: pure helpers (only node:crypto). Unit-tested in __tests__/core.test.ts.
 
-import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual, createCipheriv, createDecipheriv } from 'node:crypto';
 
 // ------------------------------------------------------------------ tokens, codes, references
 
@@ -16,6 +16,38 @@ export function isWellFormedToken(token: unknown): token is string {
 }
 
 /** HMAC-SHA256 with the app's APP_KEY when available (a database copy alone cannot check guesses offline). */
+/** Short-lived encryption of a management token until the confirmation email is sent (AES-256-GCM, key from APP_KEY). */
+export function sealSecret(value: string, secret?: string): string {
+  const key = createHash('sha256').update(`seal:${secret || 'dev'}`, 'utf8').digest();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return [iv, cipher.getAuthTag(), data].map((b) => b.toString('base64url')).join('.');
+}
+
+export function openSecret(sealed: unknown, secret?: string): string | null {
+  try {
+    const [iv, tag, data] = String(sealed || '').split('.').map((p) => Buffer.from(p, 'base64url'));
+    const key = createHash('sha256').update(`seal:${secret || 'dev'}`, 'utf8').digest();
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** Exact cents for booking prices (numbers with at most 2 decimals). null when a payable line has no price. */
+export function totalCents(lines: Array<{ price: number | null; included?: boolean }>): number | null {
+  let total = 0;
+  for (const line of lines) {
+    if (line.included) continue;
+    if (typeof line.price !== 'number' || !Number.isFinite(line.price)) return null;
+    total += Math.round(Number(line.price.toFixed(2)) * 100);
+  }
+  return total;
+}
+
 export function hashSecret(value: string, secret?: string): string {
   if (secret) return createHmac('sha256', secret).update(value, 'utf8').digest('hex');
   return createHash('sha256').update(value, 'utf8').digest('hex');

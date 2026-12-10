@@ -66,7 +66,7 @@ const USER_PUBLIC = ['id', 'nickname', 'username'];
 const FINANCIAL = {
   collections: ['payments'],
   fields: {
-    appointments: ['payments'],
+    appointments: ['payments', 'paymentStatus'],
     appointmentServices: ['priceAtBooking'],
     customers: ['totalSpent', 'payments'],
     customerActivity: ['totalSpent', 'spentLast12m'],

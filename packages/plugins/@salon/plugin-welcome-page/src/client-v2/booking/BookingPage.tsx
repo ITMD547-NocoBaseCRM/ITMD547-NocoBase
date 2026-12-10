@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError, SESSION_HEADER, addDaysYmd, createBookingApi, fmtDateLong, fmtTime, fmtYmd, googleCalendarUrl, hourIn, icsFile,
-  minutes, money, newIdempotencyKey, todayIn, zoneLabel,
+  minutes, money, newIdempotencyKey, todayIn, zoneLabel, PAY_STORAGE, isStripeCheckoutUrl,
 } from './api';
 import { bookingStyles } from './styles';
 
@@ -25,7 +25,15 @@ type Catalog = {
   services: Service[];
   verified: boolean;
 };
-type Options = { services: Array<{ id: string; name: string; durationMinutes: number; price: number | null; included: boolean }>; durationMinutes: number; estimatedTotal: number; includedCount: number; technicians: Array<{ id: string; name: string }>; combinable: boolean; message: string | null };
+type PayOption = { key: 'full' | 'deposit' | 'studio'; label: string; dueTodayCents: number; remainingCents: number };
+type PaymentQuote = { online: boolean; options: PayOption[]; policyText: string; currency: string; priceUnknown?: boolean };
+type Options = { services: Array<{ id: string; name: string; durationMinutes: number; price: number | null; included: boolean }>; durationMinutes: number; estimatedTotal: number; includedCount: number; technicians: Array<{ id: string; name: string }>; combinable: boolean; message: string | null; payment?: PaymentQuote };
+const PAY_HELP: Record<string, string> = {
+  full: 'Pay the whole amount now on Stripe’s secure page.',
+  deposit: 'Pay part now on Stripe’s secure page; the rest is paid at the salon.',
+  studio: 'Nothing is charged online; pay at the salon after your appointment.',
+};
+
 type Slot = { startTime: string; endTime: string };
 type Step = 'services' | 'technician' | 'datetime' | 'details' | 'review' | 'done';
 const STEPS: Array<{ key: Step; label: string }> = [
@@ -115,6 +123,7 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
   const [referralLocked, setReferralLocked] = useState(false);
   const [verify, setVerify] = useState<{ open: boolean; email: string; code: string; sent: boolean; busy: boolean; message: string | null; error: string | null }>({ open: false, email: '', code: '', sent: false, busy: false, message: null, error: null });
   const [policyAccepted, setPolicyAccepted] = useState(false);
+  const [paymentOption, setPaymentOption] = useState<PayOption['key']>('studio');
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'err' | 'info' | 'ok'; text: string } | null>(null);
   const [result, setResult] = useState<any>(null);
@@ -219,6 +228,13 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
   }, [step, date, loadSlots]);
 
   // ---------------------------------------------------------------- navigation
+
+  const payOptions: PayOption[] = options?.payment?.options || [{ key: 'studio', label: 'Pay at the studio', dueTodayCents: 0, remainingCents: 0 }];
+  useEffect(() => {
+    if (!payOptions.some((o) => o.key === paymentOption)) setPaymentOption(payOptions[0].key);
+  }, [options]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chosenPay = payOptions.find((o) => o.key === paymentOption) || payOptions[0];
+  const paysOnline = chosenPay.key !== 'studio' && chosenPay.dueTodayCents > 0;
 
   const goto = (next: Step) => {
     setNotice(null);
@@ -333,8 +349,22 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
     try {
       const data = await call('book', {
         idempotencyKey: idempotencyKey.current, serviceIds: selected, technicianId, startTime: slot.startTime,
-        customer: customerPayload(), notes, policyAccepted, website: honeypot.current?.value || '',
+        customer: customerPayload(), notes, policyAccepted, website: honeypot.current?.value || '', paymentOption: chosenPay.key,
       }, headers);
+      if (data.awaitingPayment) {
+        // The time is held while the customer pays on Stripe's page. The management link stays in this tab only.
+        if (!data.payment?.checkoutUrl || !isStripeCheckoutUrl(data.payment.checkoutUrl)) {
+          setNotice({ kind: 'err', text: 'The payment page could not be opened. Please try again.' });
+          return;
+        }
+        try {
+          sessionStorage.setItem(PAY_STORAGE(data.reference), JSON.stringify({ manageUrl: data.manageUrl || null, at: Date.now() }));
+        } catch {
+          /* storage unavailable: the return page falls back to the confirmation email */
+        }
+        window.location.assign(data.payment.checkoutUrl);
+        return;
+      }
       setResult(data);
       setStep('done');
     } catch (e: any) {
@@ -347,6 +377,9 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
       } else if (e.code === 'validation') {
         setErrors(e.fields || {});
         setStep('details');
+        setNotice({ kind: 'err', text: e.message });
+      } else if (e.code === 'payment_option' || e.code === 'payment_unavailable' || e.code === 'online_unavailable') {
+        idempotencyKey.current = newIdempotencyKey();
         setNotice({ kind: 'err', text: e.message });
       } else if (e.code === 'session_expired') {
         setSession(null);
@@ -653,7 +686,29 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
               ) : (
                 <p className="bwb-help" style={{ marginTop: 16 }}>Need to change or cancel later? Use the link in your confirmation{b.phone ? ` or call ${b.phone}` : ''}.</p>
               )}
-              <p className="bwb-help">Payment is taken at the salon. Nothing is charged online.</p>
+              <fieldset className="bwb-section" aria-describedby="bwb-pay-help">
+                <legend className="bwb-legend" style={{ marginBottom: 8 }}><h3 style={{ margin: 0 }}>Payment</h3></legend>
+                {options?.payment?.priceUnknown && <p className="bwb-help">Some services have no fixed price, so payment is taken at the salon.</p>}
+                <div className="bwb-checks" role="radiogroup" aria-label="How would you like to pay?" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+                  {payOptions.map((o) => (
+                    <label key={o.key} className="bwb-checkline bwb-payopt" data-checked={chosenPay.key === o.key}>
+                      <input type="radio" name="bwb-pay" value={o.key} checked={chosenPay.key === o.key} onChange={() => setPaymentOption(o.key)} />
+                      <span>
+                        <strong>{o.label}</strong>{o.dueTodayCents > 0 ? ` — ${money(o.dueTodayCents / 100)} today` : ''}
+                        <br /><span className="bwb-help">{o.key === 'deposit' ? `${PAY_HELP.deposit} Remaining: ${money(o.remainingCents / 100)}.` : PAY_HELP[o.key] || ''}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <div className="bwb-sum-row"><span>Amount due today</span><strong>{money(chosenPay.dueTodayCents / 100)}</strong></div>
+                {chosenPay.remainingCents > 0 && <div className="bwb-sum-row"><span>Remaining balance (at the salon)</span><span>{money(chosenPay.remainingCents / 100)}</span></div>}
+                <p id="bwb-pay-help" className="bwb-help">
+                  {paysOnline
+                    ? 'Your time is held while you pay on Stripe’s secure page. It is confirmed only when the payment is received. Card details never reach BeautyWithin.'
+                    : 'Nothing is charged online.'}
+                </p>
+                {options?.payment?.policyText && <p className="bwb-help" style={{ whiteSpace: 'pre-wrap' }}>{options.payment.policyText}</p>}
+              </fieldset>
             </section>
           )}
 
@@ -663,7 +718,7 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
             <div className="bwb-nav">
               {step !== 'services' ? <button type="button" className="bwb-btn ghost" onClick={back} disabled={submitting}>Back</button> : <span />}
               {step === 'review'
-                ? <button type="button" className="bwb-btn" onClick={confirm} disabled={submitting || (b.policyRequiresAck && !policyAccepted)}>{submitting ? <><span className="bwb-spinner" aria-hidden="true" />Booking…</> : 'Confirm booking'}</button>
+                ? <button type="button" className="bwb-btn" onClick={confirm} disabled={submitting || (b.policyRequiresAck && !policyAccepted)}>{submitting ? <><span className="bwb-spinner" aria-hidden="true" />{paysOnline ? 'Opening payment…' : 'Booking…'}</> : paysOnline ? `Continue to payment (${money(chosenPay.dueTodayCents / 100)})` : 'Confirm booking'}</button>
                 : <button type="button" className="bwb-btn" onClick={next} disabled={!canContinue}>Continue</button>}
             </div>
           )}
@@ -674,7 +729,7 @@ export function BookingPage({ apiBase }: { apiBase: string }) {
         <div className="bwb-mobilebar">
           <div className="bwb-mobilebar-info"><strong>{selected.length} service{selected.length > 1 ? 's' : ''} · {minutes(duration)}</strong>{money(total)}{includedCount ? ' + membership' : ''}{slot ? ` · ${fmtTime(slot.startTime, tz)}` : ''}</div>
           {step === 'review'
-            ? <button type="button" className="bwb-btn" onClick={confirm} disabled={submitting || (b.policyRequiresAck && !policyAccepted)}>{submitting ? 'Booking…' : 'Confirm'}</button>
+            ? <button type="button" className="bwb-btn" onClick={confirm} disabled={submitting || (b.policyRequiresAck && !policyAccepted)}>{submitting ? (paysOnline ? 'Opening…' : 'Booking…') : paysOnline ? 'Pay' : 'Confirm'}</button>
             : <button type="button" className="bwb-btn" onClick={next} disabled={!canContinue}>Continue</button>}
         </div>
       )}

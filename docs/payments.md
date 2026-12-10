@@ -1,0 +1,233 @@
+# Payments (Stripe)
+
+Online appointment payments, studio payments (cash, payment links) and refunds, built into the CRM plugin
+(`@parlour/plugin-crm/src/server/payments`) and the public booking pages (`@salon/plugin-welcome-page`).
+
+**Status: test mode only.** Live payments are refused unless an owner explicitly approves going live
+(`PAYMENTS_LIVE_MODE_APPROVED=true` plus an `sk_live_` key and an `https://` `APP_PUBLIC_URL`).
+
+## 1. Architecture audit (before this work)
+
+| Area | Found | Used as |
+|---|---|---|
+| `payments` (UI collection) | `amount` (double), `status` pending/paid/failed/refunded, `paymentMethod` cash/card/bankTransfer/mobilePayment/other, `paymentType` service/membership/deposit/tip/refund, `paymentDate`, `transactionReference`, `notes`, customer / appointment / customer membership links | Kept as the money ledger. Fields added, nothing renamed or rewritten |
+| Refund convention | A refund is a separate row, status `refunded`, **negative** amount | Kept |
+| `customers.totalSpent` | Net money collected: `paid` + `refunded` rows (view `customerActivity` and triggers on `payments`) | Unchanged. Online payments and refunds keep it right automatically |
+| Appointment total | Sum of `appointmentServices.priceAtBooking` (snapshots) | The authoritative amount payable |
+| Appointment statuses | scheduled / confirmed / inProgress / completed / cancelled / noShow | Unchanged. Payment state is a separate field |
+| Online booking | Appointment created in a locked transaction; no holds | Pay-online bookings hold the appointment until paid or expired |
+| Memberships / packages | `memberships.monthlyPrice`, `customerMemberships`; packages are catalog services (package price + sessions) with no session tracking | Not changed yet (later phases) |
+| Statistics | Staff Performance: payments by date. Dashboard "earnings": price snapshots | Unchanged |
+| RBAC | Staff: no financial data (server guard). Receptionist: no payments table | Receptionist collects payments only through appointment-scoped actions |
+
+## 2. Configuration
+
+Server environment (`.env`), never in the database or the browser:
+
+| Variable | Purpose |
+|---|---|
+| `STRIPE_SECRET_KEY` | `sk_test_…` (or a restricted `rk_test_…` key). Live keys are refused without approval |
+| `STRIPE_WEBHOOK_SECRET` | `whsec_…`: the Dashboard endpoint's signing secret, or the value printed by `stripe listen` |
+| `APP_PUBLIC_URL` | Public origin for Checkout return pages (default `http://localhost:<APP_PORT>`). Must be `https://` in live mode |
+| `STRIPE_TERMINAL_LOCATION_ID` | Optional (in-person readers, not implemented yet) |
+| `PAYMENTS_LIVE_MODE_APPROVED` | Leave unset until the owner approves live payments |
+
+- **SDK:** the official SDK, `stripe@23.3.0` (dependency of `@parlour/plugin-crm`), with an explicit API version
+  `2026-11-18.endive`. Requires Node ≥ 20; the Docker image uses Node 22.
+- **Install:** `yarn workspace @parlour/plugin-crm add stripe@23.3.0`, or `yarn install` once `package.json` is pulled.
+- **When something is missing:** without the SDK, keys or webhook secret, online payment switches itself off;
+  pay-at-studio and cash keep working. Settings → Payment Settings shows what is missing (never the keys).
+- **One client:** `payments/provider.ts` creates a single lazy Stripe client per process.
+
+## 3. Schema (created / extended on start; nothing dropped or reset)
+
+**New tables** (plugin collections; closed to the generic collection API for every role):
+- `paymentSettings`: approved business policy, one row.
+- `paymentAttempts`: one Stripe Checkout per attempt. Amount in cents, appointment, booking, hold flag, checkout id
+  (unique), idempotency key (unique), expiry, status created / open / succeeded / expired / failed / cancelled /
+  exception.
+- `paymentRefunds`: refund requests (pending / succeeded / failed / cancelled), provider refund id (unique),
+  requester, reason.
+- `paymentWebhookEvents`: `eventKey` = `test|live:<event id>` (unique), status, attempts, sanitized error. No payloads.
+- `paymentAuditEvents`: append-only audit of financial actions (actor, action, references, before / after). No
+  provider payloads.
+
+**Added to `payments`** (through NocoBase's field repository, so they appear in the collection manager):
+- `currency`, `paymentProvider` (manual / stripe);
+- `providerCheckoutId`, `providerPaymentIntentId`, `providerChargeId`, `providerRefundId`;
+- `processingFee`, `receiptUrl`, `cardBrand`, `cardLast4`;
+- `paymentAttemptId`, `refundOfPaymentId`, `idempotencyKey`.
+
+New select options: `paymentMethod` += `onlineCard`, `paymentType` += `package`.
+
+Partial unique indexes stop anything being recorded twice:
+- `providerPaymentIntentId` (paid rows);
+- `providerRefundId`;
+- `idempotencyKey`.
+
+**Added to `appointments`:** `paymentStatus` (not_required / unpaid / pending / partially_paid / paid /
+partially_refunded / refunded). It is financial, so it is hidden from Staff by the financial guard.
+
+`onlineBookings` gains `pendingManageToken`: the management token, AES-256-GCM encrypted with `APP_KEY`, kept only
+until the confirmation email is sent.
+
+**Rollback:**
+- The new tables and columns can be dropped without affecting existing data.
+- Existing `payments` rows were not modified.
+
+## 4. How it works
+
+### Amounts
+
+- **Exact money:** everything is integer cents (`payments/money.ts`), converted exactly from the decimal prices.
+- **Server-side amounts:** totals come from the appointment's price snapshots. The browser only sends *which*
+  option it wants (`full` / `deposit` / `studio`); the server recomputes the amount and checks that the option is
+  offered.
+- **Deposit:** fixed or percentage, with optional min / max. Never more than the total, and a deposit equal to the
+  total is offered as "pay in full". It **is hidden until an approved amount is set** (no amount is approved yet).
+- **Never charged:** fully covered (zero-total) bookings are never charged. Bookings with unpriced services can only
+  be paid at the studio.
+
+### Pay-online booking
+
+1. Validation is unchanged: services, technician qualification, shift, business hours, availability. The appointment
+   is created in the same locked transaction as before, with `onlineBookings.status = awaiting_payment`. The
+   appointment itself is the hold: the availability engine and every CRM scheduling check already see it, so nobody
+   else can take the time.
+2. No reminders or confirmation are sent yet. A `paymentAttempts` row is written, then a Checkout Session is created:
+   - payment mode, cards and card wallets only;
+   - expires after the configured hold (30 min, Stripe's minimum);
+   - idempotency key per attempt;
+   - metadata holds internal ids only, no names or health data.
+3. The customer pays on Stripe's page. The browser follows only `https://*.stripe.com` URLs. The management link stays
+   in the tab's `sessionStorage`; nothing sensitive goes through Stripe's URLs.
+4. A verified webhook arrives (`checkout.session.completed` / `async_payment_succeeded`). The server **re-reads the
+   session from Stripe** and checks it matches the attempt: amount, currency, environment, reference.
+5. Then, in one transaction:
+   - lock the attempt and the appointment;
+   - write the `paid` payment once;
+   - mark the booking `booked`;
+   - update `paymentStatus`.
+
+   After commit: reminders, the confirmation email (with amount paid and the remaining balance), staff notices, and
+   fee and receipt details from the charge.
+6. `/booking/paid?ref=…` asks the server (with the management token) and shows *confirming…* until the payment is
+   recorded. It never trusts the redirect itself.
+
+### Not paid in time
+
+- **Expiry:** `checkout.session.expired`, or the one-minute sweep after the hold time (which first re-checks Stripe
+  and expires the session), cancels the held appointment (change history: "Online payment – payment not completed in
+  time"). The booking becomes `payment_expired`, nothing is charged, and the time is free again.
+- **Cancel page:** "Return to payment" (same session while the hold lasts), "Pay at the salon instead" (cancels the
+  session and confirms the booking without payment, when the policy allows it), or "Cancel or change".
+
+### Races
+
+- **Paid wins.** Attempt states only move forward, so a late `expired` never undoes a recorded payment.
+- **Paid after the hold was released:** the slot is re-checked under the technician lock.
+  - Still free: the booking is restored.
+  - Taken: the payment is still recorded, nothing is double-booked, the booking becomes `payment_exception`, the
+    customer is told the money was received and that the team will contact them, and Admin / Manager are notified.
+- **Overpayment:** recorded and flagged for review.
+
+### Webhook: `POST /api/stripe/webhook`
+
+- **Raw body:** a dedicated middleware, before NocoBase's body parser and limited to that path, reads the raw body
+  (1 MB cap) and verifies `Stripe-Signature`. Nothing else is changed.
+- **Status codes:** invalid signature or malformed request → 400. Valid → stored by `eventKey` (duplicates → 200,
+  processed once). Processing error → 500 (Stripe retries; the row stays `failed`).
+- **Other environment:** events from the other mode are ignored, so test events can't touch live records.
+- **Events handled:**
+  - `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
+    `checkout.session.expired`;
+  - `refund.created` / `refund.updated` / `refund.failed`, `charge.refunded`;
+  - `charge.dispute.created` / `updated` / `closed` (audit and notice only).
+
+### Studio payments (API; front-desk screen still to come)
+
+- `appointmentPayments:summary`: Admin, Manager and Receptionist. Total, paid, refunded, outstanding, payment
+  history, open links.
+- `appointmentPayments:recordManual`: cash, or a payment taken outside the CRM (needs a reference). Explicit
+  confirmation, a submission key (no double entry), at most the outstanding balance, server time, recorded-by. It
+  never claims Stripe processed it.
+- `appointmentPayments:createLink`: Checkout link for the outstanding balance (or part of it), valid 24 h. It replaces
+  older open links, so an obsolete link can't collect again. Pending link amounts count against the balance.
+
+### Refunds (`paymentAdmin:refund`, Admin and Manager only)
+
+- **Rules:** a reason is required, plus a submission key. At most the payment's remaining refundable amount, counting
+  pending refunds, with the payment row locked so concurrent refunds can't exceed it.
+- **Stripe:** refund with idempotency key `refund-<id>`. It stays **pending** until Stripe confirms. Then the negative
+  `refunded` row is written once and the appointment is updated. A failed refund is kept with its reason and Admin /
+  Manager are notified.
+- **Cash:** an explicit "money returned" confirmation; no Stripe call.
+- **Fees:** not assumed to be returned.
+
+### Cancellations
+
+- **Effect on payment:** cancelling an appointment (customer page or CRM) stops its open checkouts. If money was
+  paid, Admin / Manager get a "refund decision needed" notice.
+- **No automatic refunds:** this follows the approved policy of management review.
+
+## 5. Roles
+
+| | Admin | Manager | Receptionist | Staff / Member / public |
+|---|---|---|---|---|
+| Payment Settings (Settings) | edit | edit | – | – |
+| Stripe keys | server env only | – | – | – |
+| Appointment payment summary, cash, links | ✓ | ✓ | ✓ (that appointment) | – |
+| Refunds | ✓ | ✓ | – | – |
+| Payment tables via collection API | – | – | – | – |
+| Own booking's payments | | | | public customer, with their management link only |
+
+Staff never receive `payments`, `paymentStatus`, prices or spend totals (financial guard, extended with
+`appointments.paymentStatus`).
+
+## 6. Local development
+
+1. Install the SDK (§2) and add `STRIPE_SECRET_KEY=sk_test_…` to `.env`.
+2. Install the Stripe CLI, then run `stripe login` and
+   `stripe listen --forward-to localhost:13000/api/stripe/webhook`. Copy the printed `whsec_…` into
+   `STRIPE_WEBHOOK_SECRET`.
+3. Restart the server. Settings → Payment Settings shows **Connected · Test mode**. Switch on "Accept online payments".
+4. Book on `/booking`, choose "Pay in full now", and pay with Stripe's test card `4242 4242 4242 4242` (any future
+   date, any CVC).
+5. Declines: `4000 0000 0000 0002`. Abandoned checkout: close the page and wait for the hold, or run
+   `stripe trigger checkout.session.expired`.
+
+## 7. Production checklist (before any live payment)
+
+- Owner-approved payment, deposit, refund and cancellation policies, entered in Payment Settings.
+- Stripe account activated and verified, owned by the business.
+- HTTPS deployment with `APP_PUBLIC_URL`.
+- Dashboard webhook endpoint `https://<host>/api/stripe/webhook` with the events in §4, and its signing secret.
+- End-to-end test-mode runs: payment, expiry, refund, and the race cases.
+- Then set the live key and `PAYMENTS_LIVE_MODE_APPROVED=true`.
+
+Using Stripe-hosted Checkout keeps card data off BeautyWithin's servers. It does **not** make the CRM PCI compliant
+by itself: complete Stripe's SAQ A, keep the server and accounts secured, and keep secrets out of logs and Git.
+
+## 8. Test results
+
+Executed:
+- **Unit tests:** 34 payment tests (money, policy, balances, configuration, service with fake database and fake
+  Stripe) and 36 booking tests, all passing. They cover signature rejection, duplicate events, one payment for two
+  event types, environment isolation, amount mismatch, unpaid async sessions, retry after a failed webhook, hold
+  release, the paid / expired race, late payment with a taken or a free slot, cash limits and duplicate submission,
+  refund permissions and limits, pending-until-confirmed refunds, and manual cash refunds.
+- **RBAC spec tests** (`scripts/rbac/rbac.test.js`): 10 passing after adding `paymentStatus` to the financial fields.
+
+**Not yet executed:** live end-to-end tests with Stripe test mode. They need the SDK installed and the dev server
+restarted; the results will be recorded here when run.
+
+## 9. Not built yet (next phases)
+
+- Front-desk checkout panel in the appointment screen.
+- Payments management page.
+- Memberships on Stripe Billing.
+- Package credits.
+- Customer Portal.
+- Stripe Terminal (no hardware; simulated readers in test mode).
+- Revenue statistics breakdown, dispute table, scheduled reconciliation of fees and payouts.
+- Tips and taxes (none are approved).
