@@ -56,9 +56,10 @@ export class StripeProvider implements PaymentProvider {
   constructor(private readonly config: StripeConfig) {
     const Stripe = loadStripeSdk();
     if (!Stripe || !config.secretKey) throw new Error('Stripe is not configured');
-    // The API version pinned by the installed SDK (stripe@23.3.0 → 2026-11-18.endive), passed explicitly.
-    const apiVersion = require('stripe/cjs/apiVersion.js').ApiVersion;
-    this.client = new Stripe(config.secretKey, { apiVersion, maxNetworkRetries: 2, timeout: 20000, appInfo: { name: 'BeautyWithin CRM' } });
+    // The API version pinned by the installed SDK (stripe@23.3.0 → 2026-11-18.endive), passed explicitly. Read from
+    // the SDK's public static (its package "exports" do not allow requiring internal files such as cjs/apiVersion.js).
+    const apiVersion = typeof Stripe.API_VERSION === 'string' ? Stripe.API_VERSION : undefined;
+    this.client = new Stripe(config.secretKey, { ...(apiVersion ? { apiVersion } : {}), maxNetworkRetries: 2, timeout: 20000, appInfo: { name: 'BeautyWithin CRM' } });
   }
 
   async createCheckoutSession(req: CheckoutRequest): Promise<ProviderCheckout> {
@@ -66,14 +67,18 @@ export class StripeProvider implements PaymentProvider {
       {
         mode: 'payment',
         line_items: [{ quantity: 1, price_data: { currency: req.currency, unit_amount: req.amountCents, product_data: { name: req.description } } }],
-        payment_method_types: ['card'], // cards and card-based wallets; delayed methods stay off
+        // Cards and card-based wallets only; delayed methods stay off. (API 2026-09-30.endive removed
+        // payment_method_types from Checkout Sessions; allowed_payment_method_types replaces it.)
+        allowed_payment_method_types: ['card'],
         ...(req.providerCustomerId ? { customer: req.providerCustomerId } : req.customerEmail ? { customer_email: req.customerEmail } : {}),
         client_reference_id: req.metadata.attemptId,
         metadata: req.metadata,
         payment_intent_data: { metadata: req.metadata, description: req.description },
         success_url: req.successUrl,
         cancel_url: req.cancelUrl,
-        expires_at: Math.floor(req.expiresAt.getTime() / 1000),
+        // Stripe requires expires_at to be at least 30 minutes after it receives the request: never send less than
+        // 30 minutes + 2 minutes of margin (network time, clock skew). The CRM's own hold still ends at req.expiresAt.
+        expires_at: Math.floor(Math.max(req.expiresAt.getTime(), Date.now() + 32 * 60_000) / 1000),
       },
       { idempotencyKey: req.idempotencyKey },
     );

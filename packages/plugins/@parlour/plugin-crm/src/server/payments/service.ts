@@ -229,7 +229,8 @@ export class PaymentService {
       return { attemptId, url: checkout.url, expiresAt };
     } catch (error: any) {
       await this.model('paymentAttempts').update({ status: 'failed', lastError: String(error?.message || 'checkout failed').slice(0, 250), resolvedAt: new Date() }, { where: { id: attemptId } });
-      this.app.logger.warn('payments: checkout creation failed', { attemptId, error: error?.type || error?.code || 'error' });
+      // Type, code and parameter name only: Stripe messages can echo request values.
+      this.app.logger.warn('payments: checkout creation failed', { attemptId, error: error?.type || 'error', code: error?.code || null, param: error?.param || null });
       throw new PaymentError('provider', 'We could not start the online payment. Please try again, or choose to pay at the studio.', 502);
     }
   }
