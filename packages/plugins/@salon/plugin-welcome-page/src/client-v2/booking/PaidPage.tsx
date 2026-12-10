@@ -9,7 +9,8 @@ import { bookingStyles } from './styles';
  * verified Stripe event (or a server-side check with Stripe) has recorded it. While that hasn't happened yet it
  * shows "confirming". The booking is read with the management token kept in this browser tab when the customer
  * left for Stripe; nothing sensitive is passed through Stripe's URLs. Payment links sent by the salon (no token)
- * get a simple thank-you; their receipt and confirmation arrive by email.
+ * get a simple thank-you: the payment shows on the appointment once Stripe confirms it (the CRM sends no email
+ * for link payments; Stripe sends its own receipt if receipt emails are enabled in the Stripe account).
  */
 
 type Status = {
@@ -114,7 +115,7 @@ export function PaidPage({ apiBase }: { apiBase: string }) {
     body = cancelled ? (
       <><h1 ref={heading} tabIndex={-1}>Payment not completed</h1><p className="bwb-lead">Nothing was charged. You can go back to the payment link you received to try again.</p></>
     ) : (
-      <><h1 ref={heading} tabIndex={-1}>Thank you!</h1><p className="bwb-lead">Your payment is being confirmed. You'll receive a confirmation by email once it has gone through.</p></>
+      <><h1 ref={heading} tabIndex={-1}>Thank you!</h1><p className="bwb-lead">Your payment was submitted. The salon sees it as soon as Stripe confirms it, usually within a minute. You don't need to do anything else.</p></>
     );
   } else if (!status && !error) {
     body = <div aria-busy="true"><span className="bwb-sr">Loading…</span><div className="bwb-skel" style={{ width: '70%' }} /><div className="bwb-skel" style={{ width: '50%' }} /></div>;

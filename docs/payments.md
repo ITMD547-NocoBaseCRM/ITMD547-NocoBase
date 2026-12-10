@@ -144,7 +144,7 @@ until the confirmation email is sent.
   - `refund.created` / `refund.updated` / `refund.failed`, `charge.refunded`;
   - `charge.dispute.created` / `updated` / `closed` (audit and notice only).
 
-### Studio payments (API; front-desk screen still to come)
+### Studio payments
 
 - `appointmentPayments:summary`: Admin, Manager and Receptionist. Total, paid, refunded, outstanding, payment
   history, open links.
@@ -153,6 +153,23 @@ until the confirmation email is sent.
   never claims Stripe processed it.
 - `appointmentPayments:createLink`: Checkout link for the outstanding balance (or part of it), valid 24 h. It replaces
   older open links, so an obsolete link can't collect again. Pending link amounts count against the balance.
+
+**Front-desk Payments panel** (`scripts/ui/appointment-payments.js`): a JS block in every Appointment details drawer,
+added or refreshed by `yarn apply:appointment-payments` (idempotent; `--check` writes nothing); tests:
+`yarn test:appointment-payments`. It shows the server's balance (total, paid, refunded, in progress, outstanding) and
+the payment history (method, card brand and last four, receipt link), and offers:
+- **Record payment** (Receptionist, Manager, Admin): cash, or "other" with a required reference; the amount is
+  prefilled with the outstanding balance and the button stays off until "I have received this money" is ticked. One
+  submission key per dialog, so a double click or a retry is recorded once.
+- **Create payment link**: confirmation first; shows the Stripe link once with a Copy button; a new link replaces the
+  old one.
+- **Refund** (Manager, Admin; one per received payment): amount (prefilled with what can still be refunded), a
+  required reason, and for cash the confirmation that the money was returned. Stripe refunds go back to the card.
+- Cancelled appointments get no payment buttons; a paid, cancelled appointment shows the refund-review notice. An
+  appointment with unpriced services allows cash only and says why.
+For Staff the server refuses the summary, and the panel renders nothing. Customers paying a desk link return to
+`/booking/paid`, which now says the payment was submitted and shows on the appointment once Stripe confirms it
+(the CRM sends no email for link payments).
 
 ### Refunds (`paymentAdmin:refund`, Admin and Manager only)
 
@@ -249,13 +266,38 @@ Executed:
   with fee $4.33, Visa ·4242 and receipt URL; appointment `paymentStatus` `paid`, $0 outstanding; the slot stayed
   booked; staff received "New Online Appointment".
 
-**Still to execute:** webhook delivery via `stripe listen` (and duplicate-event handling live), declined card,
-abandoned checkout and expiry release, deposit (needs a deposit amount), payment link, Stripe refund. They need the SDK installed and the dev server
-restarted; the results will be recorded here when run.
+- Webhook delivery (booking BW-XPQGPZ, $25.00): with a stale `STRIPE_WEBHOOK_SECRET` the event was refused
+  (400 `invalid_signature`, nothing recorded). After a full restart the event was accepted (200) and recorded one
+  $25.00 payment (fee $1.03, Visa ·4242; appointment `paid`). The same event delivered again 29 s later returned 200
+  and created no second row.
+
+- Declined card (booking BW-CSYB3V, test card 4000 0000 0000 0002): Stripe showed the decline on its page; nothing was
+  recorded in the CRM and the slot stayed held.
+- Stripe refund: Admin refunded $10.00 of the $139.00 card payment. Stripe sent `refund.created`, `charge.refunded` and
+  `refund.updated` (all answered 200); the CRM holds exactly one −$10.00 `refunded` row linked to the Stripe refund,
+  the refund is `succeeded`, the appointment is `partially_refunded` (net $129.00), a further $130.00 is refused (409,
+  "at most $129.00"), and `customers.totalSpent` is $174.00 ($20 cash + $129 + $25), with no double count.
+- Payment link (booking BW-3ECNVN, $15.00, pay at studio): the receptionist generated the link; paid with 4242; the
+  webhook (200) recorded one $15.00 `onlineCard` payment, Visa ·4242, appointment `paid`.
+
+Observed, not yet changed:
+- The link payment's Stripe fee was not filled in (fee details are fetched best-effort right after the payment and the
+  balance transaction can still be pending). The earlier booking payments have their fee.
+- After a partial refund the appointment shows the refunded amount as outstanding again ($10.00). Whether a refunded
+  amount is owed again depends on the reason for the refund; this needs a policy decision.
+- A customer paying a desk payment link lands on `/booking/paid` without a booking session, so the page keeps saying
+  the payment is being confirmed even after it was recorded.
+
+- Front-desk Payments panel (added to the 5 Appointment details drawers): shows the server balance and history for
+  the Stripe-paid booking (paid $139.00, refunded −$10.00, Visa ·4242, receipt link, Refund action for Admin); on a
+  new pay-at-studio test booking (BW-T9JNP2, $15.00) a $5.00 cash payment recorded through the dialog left
+  `partially_paid`, $10.00 outstanding. Unit tests: 9 passing.
+
+**Still to execute:** abandoned checkout and expiry release (BW-CSYB3V, hold ends 17:13), deposit (needs a deposit
+amount). The results will be recorded here when run.
 
 ## 9. Not built yet (next phases)
 
-- Front-desk checkout panel in the appointment screen.
 - Payments management page.
 - Memberships on Stripe Billing.
 - Package credits.
