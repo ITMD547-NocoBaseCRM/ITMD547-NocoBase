@@ -293,8 +293,11 @@ Observed, not yet changed:
   new pay-at-studio test booking (BW-T9JNP2, $15.00) a $5.00 cash payment recorded through the dialog left
   `partially_paid`, $10.00 outstanding. Unit tests: 9 passing.
 
-**Still to execute:** abandoned checkout and expiry release (BW-CSYB3V, hold ends 17:13), deposit (needs a deposit
-amount). The results will be recorded here when run.
+- Abandoned checkout (BW-CSYB3V, declined card, then left unpaid): after the 30-minute hold the sweep released it:
+  booking `payment_expired`, appointment `cancelled`, no payment rows, nothing charged. The slot was bookable again:
+  a later test booking (BW-T9JNP2) took the same technician at the same time.
+
+**Still to execute:** deposit (needs a deposit amount). The results will be recorded here when run.
 
 ## 9. Not built yet (next phases)
 
