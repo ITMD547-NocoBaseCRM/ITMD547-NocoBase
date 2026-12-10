@@ -188,7 +188,8 @@ Staff never receive `payments`, `paymentStatus`, prices or spend totals (financi
 
 1. Install the SDK (§2) and add `STRIPE_SECRET_KEY=sk_test_…` to `.env`.
 2. Install the Stripe CLI, then run `stripe login` and
-   `stripe listen --forward-to localhost:13000/api/stripe/webhook`. Copy the printed `whsec_…` into
+   `stripe listen --forward-to localhost:13000/api/stripe/webhook --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,charge.refunded,refund.created,refund.updated,refund.failed,charge.dispute.created,charge.dispute.updated,charge.dispute.closed`
+   (current Stripe CLI versions require `--events`; these are the events the CRM handles). Copy the printed `whsec_…` into
    `STRIPE_WEBHOOK_SECRET`.
 3. Restart the server. Settings → Payment Settings shows **Connected · Test mode**. Switch on "Accept online payments".
 4. Book on `/booking`, choose "Pay in full now", and pay with Stripe's test card `4242 4242 4242 4242` (any future
