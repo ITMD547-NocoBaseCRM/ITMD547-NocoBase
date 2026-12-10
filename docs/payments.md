@@ -218,6 +218,24 @@ Executed:
   refund permissions and limits, pending-until-confirmed refunds, and manual cash refunds.
 - **RBAC spec tests** (`scripts/rbac/rbac.test.js`): 10 passing after adding `paymentStatus` to the financial fields.
 
+**Live checks on the running server (2026-12-10, Stripe not configured):** against a pay-at-studio test booking
+($139.00), via the API with the receptionist, staff and admin test accounts:
+- Schema applied on start without errors; Settings → Payment Settings renders (status "Not configured", webhook URL,
+  SDK-missing notice); Settings → Attendance Settings is listed.
+- Booking options offer only "pay at studio" while online payments are off; a forced `paymentOption: 'full'` is
+  refused (409). Pay-at-studio booking still works.
+- Webhook: bad signature → 503 `payments_not_configured`; GET → 405. Payment endpoints without a session → 401.
+- Receptionist: desk summary 200; cash without confirmation 422; $30.00 cash 200 (status `partially_paid`, $109.00
+  outstanding); same idempotency key again → same payment, `duplicate: true`; $500.00 → 409 (over balance); refund
+  403; payment settings 403; `payments` / `paymentAttempts` collection list 403.
+- Staff: summary, cash and refund 403; `payments:list` 403; `appointments:list` returns no payment fields
+  (receptionist sees `paymentStatus`).
+- Admin: refund without reason 422, without confirmation 422; $10.00 manual refund 200 (separate −$10 `refunded`
+  row); same key again → `duplicate: true`; $25.00 → 409 ("at most $20.00"). Summary: paid $30, refunded $10, net
+  $20, `partially_refunded`; `appointments.paymentStatus` and `customers.totalSpent` ($20.00) match — no double count.
+- Cancelling the paid appointment: no automatic refund (net stays $20), further cash refused (409), and Admin
+  received the in-app notice "Paid appointment cancelled: refund decision needed".
+
 **Not yet executed:** live end-to-end tests with Stripe test mode. They need the SDK installed and the dev server
 restarted; the results will be recorded here when run.
 
