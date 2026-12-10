@@ -142,7 +142,7 @@ function RichEditor({ html, onChange, placeholder }) {
   const [imageUrl, setImageUrl] = useState('');
   const [uploading, setUploading] = useState(false);
   const savedRange = useRef(null);
-  useEffect(() => { if (ref.current && ref.current.innerHTML !== (html || '')) ref.current.innerHTML = html || ''; }, []);
+  useEffect(() => { if (ref.current && ref.current.innerHTML !== (html || '')) ref.current.innerHTML = html || ''; }, [html]);
   const emit = () => { const el = ref.current; if (el) onChange({ html: el.innerHTML, text: el.innerText || '' }); };
   const doc = () => ref.current.ownerDocument;
   const exec = (cmd, arg) => { ref.current.focus(); doc().execCommand(cmd, false, arg); emit(); };
@@ -255,7 +255,11 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
   const applyTemplate = (id) => {
     const t = templates.find((x) => x.id === id);
     if (!t) return;
-    const fill = () => { setBody(t.body || ''); setBodyHtml(''); };
+    const fill = () => {
+      const text = t.body || '';
+      setBody(text);
+      setBodyHtml(text ? textToHtml(text) : '');
+    };
     if (body.trim() || bodyHtml.trim()) Modal.confirm({ title: 'Replace the current message?', content: 'Loading "' + t.name + '" replaces what you have typed.', okText: 'Replace', onOk: fill });
     else fill();
   };
@@ -409,7 +413,7 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
           wantsSms && body.length > SMS_LIMIT && h('div', { style: { color: '#dc2626', fontSize: 12 } }, 'This message is ' + body.length + ' characters, over the ' + SMS_LIMIT + '-character SMS limit. You will need to shorten it before sending.'),
           h('div', { style: { fontSize: 12, color: '#6b7280' } }, 'Saves the message text as written. Placeholders such as {{firstName}} are kept and filled in for each customer when you send. (' + templates.length + ' of ' + TEMPLATE_CAP + ' templates used)'))),
       wantsEmail
-        ? h(RichEditor, { html: bodyHtml, onChange: ({ html: nextHtml, text }) => { setBodyHtml(nextHtml); setBody(text.replace(/ /g, ' ').trim()); }, placeholder: 'Hi {{firstName}}, it has been a while since your last visit. Book this month and enjoy 15% off.' })
+        ? h(RichEditor, { html: bodyHtml || (body ? textToHtml(body) : ''), onChange: ({ html: nextHtml, text }) => { setBodyHtml(nextHtml); setBody(text.replace(/ /g, ' ').trim()); }, placeholder: 'Hi {{firstName}}, it has been a while since your last visit. Book this month and enjoy 15% off.' })
         : h(Input.TextArea, { value: body, rows: 5, onChange: (e) => { setBody(e.target.value); setBodyHtml(''); }, placeholder: 'Hi {{firstName}}, it has been a while since your last visit. Book this month and enjoy 15% off.' }),
       h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 12, color: smsTooLong ? '#dc2626' : '#6b7280', marginTop: 4 } },
         h('span', null, 'Placeholders: ', h(Tag, null, '{{firstName}}'), h(Tag, null, '{{lastName}}'), h(Tag, null, '{{fullName}}')),
