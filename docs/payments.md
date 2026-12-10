@@ -236,7 +236,20 @@ Executed:
 - Cancelling the paid appointment: no automatic refund (net stays $20), further cash refused (409), and Admin
   received the in-app notice "Paid appointment cancelled: refund decision needed".
 
-**Not yet executed:** live end-to-end tests with Stripe test mode. They need the SDK installed and the dev server
+**Live Stripe test mode (2026-12-10, sandbox account, API 2026-11-18.endive):**
+- Three integration bugs found and fixed (commit d35638a): the API version was read through a deep require that
+  stripe@23's package exports block; `payment_method_types` was removed from Checkout Sessions in endive (now
+  `allowed_payment_method_types: ['card']`); `expires_at` was exactly Stripe's 30-minute minimum (now +2 minutes
+  margin; the CRM hold still ends at 30). Both checkout failures released the held slot and returned 502
+  `payment_unavailable`, as designed.
+- Pay in full ($139.00, booking BW-KEM4XD): the slot was held while the customer paid; test card 4242 paid on Stripe.
+  The webhook was **not** delivered (`stripe listen` was not forwarding to this server), so the payment was recorded
+  by the expiry sweep, which re-checks the session with Stripe: one `paid` / `onlineCard` / `stripe` row of $139.00
+  with fee $4.33, Visa ·4242 and receipt URL; appointment `paymentStatus` `paid`, $0 outstanding; the slot stayed
+  booked; staff received "New Online Appointment".
+
+**Still to execute:** webhook delivery via `stripe listen` (and duplicate-event handling live), declined card,
+abandoned checkout and expiry release, deposit (needs a deposit amount), payment link, Stripe refund. They need the SDK installed and the dev server
 restarted; the results will be recorded here when run.
 
 ## 9. Not built yet (next phases)
