@@ -17,7 +17,7 @@ So nobody is locked out by accident.
 
 | Where | Who |
 |---|---|
-| **Attendance Settings** page (Beauty Within Portal) | Admin: full control. Manager: view only. |
+| **Settings → Attendance Settings** (`/admin/settings/attendance-settings`, snippet `pm.attendance-settings`) | Admin: full control. Manager: view only. Receptionist / Staff: not shown. |
 | **`/attendance-kiosk`** (public URL, no sign-in) | The studio tablet |
 | **My Attendance** card / page | Employees: the scanner opens when an action needs it |
 
@@ -193,7 +193,8 @@ The 15-minute attendance check also does housekeeping. It deletes:
   - `src/client/plugin.tsx`
   - `src/client/attendance/KioskPage.tsx`, `KioskRouteV1.tsx`
   - `scanner.tsx` (camera + jsQR / BarcodeDetector)
-- **UI blocks:** `scripts/ui/attendance-settings.js` (BW-ATTENDANCE-SETTINGS v1, new page) and
+- **Settings page:** `src/client-v2/shared/AttendanceSettingsPage.tsx` (shared), registered in `src/client/plugin.tsx` (`attendance/AttendanceSettingsV1.tsx`) and `src/client-v2/plugin.tsx` (`pages/AttendanceSettingsV2.tsx`). It was first a JS block on a portal page (`scripts/ui/attendance-settings.js`, kept for reference).
+- **UI block:**
   `scripts/ui/my-attendance.js` (v2: scanner, specific errors, correction fallback).
 - **Tests:** `__tests__/network.test.ts` (9), `onsite-core.test.ts` (12), `onsite.test.ts` (7).
 

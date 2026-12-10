@@ -4,6 +4,10 @@ import { Calendar, SlotGroups } from './BookingPage';
 import { bookingStyles, dialogStyles } from './styles';
 
 /**
+ * Without a token (e.g. "Manage My Appointment" on the welcome page) the page asks for the booking reference and the
+ * email or phone used to book, and a fresh management link is emailed to the address on the booking. Nothing about
+ * the booking is shown until the customer opens that link.
+ *
  * Booking management page (/booking/manage#t=<token>). The token is in the URL fragment, which browsers never send
  * to a server or in a Referer header; it reaches the API only in a request header.
  * Customers can view their appointment, cancel it, or move it to another time with the same technician, until
@@ -16,11 +20,77 @@ function readToken(hash: string) {
 const STATUS: Record<string, string> = { scheduled: 'Booked', confirmed: 'Confirmed', inProgress: 'In progress', completed: 'Completed', cancelled: 'Cancelled', noShow: 'Missed' };
 type Slot = { startTime: string; endTime: string };
 
+function LookupForm({ call }: { call: ReturnType<typeof createBookingApi> }) {
+  const [reference, setReference] = useState('');
+  const [contact, setContact] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [result, setResult] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const local: Record<string, string> = {};
+    if (!reference.trim()) local.reference = 'Enter the reference from your confirmation, e.g. BW-7KQ4MZ.';
+    if (!contact.trim()) local.contact = 'Enter the email address or phone number you booked with.';
+    setErrors(local);
+    if (Object.keys(local).length) return;
+    setBusy(true);
+    setResult(null);
+    try {
+      const reply = await call<{ message: string }>('requestManageLink', { reference, contact });
+      setResult({ kind: 'ok', text: reply.message });
+    } catch (err: any) {
+      if (err?.fields) setErrors(err.fields);
+      setResult({ kind: 'err', text: err?.message || 'Something went wrong. Please try again.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="bwb-card" aria-labelledby="bwb-lookup-h">
+      <h1 id="bwb-lookup-h">Manage my appointment</h1>
+      <p className="bwb-lead">
+        Use the link in your confirmation email to view, reschedule or cancel. Can't find it? Enter your booking reference and the email or phone
+        number you booked with, and we'll email you a new link.
+      </p>
+      {result && <div className={`bwb-alert ${result.kind}`} role={result.kind === 'err' ? 'alert' : 'status'}>{result.text}</div>}
+      {result?.kind !== 'ok' && (
+        <form onSubmit={submit} noValidate style={{ display: 'grid', gap: 14, marginTop: 8 }}>
+          <div className="bwb-field">
+            <label htmlFor="bwb-ref">Booking reference <span className="bwb-req" aria-hidden="true">*</span></label>
+            <input id="bwb-ref" type="text" value={reference} onChange={(e) => setReference(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false}
+              placeholder="BW-7KQ4MZ" aria-required="true" aria-invalid={!!errors.reference} aria-describedby={errors.reference ? 'bwb-ref-err' : 'bwb-ref-help'} />
+            {errors.reference ? <span id="bwb-ref-err" className="bwb-error">{errors.reference}</span> : <span id="bwb-ref-help" className="bwb-help">It's in your confirmation email and on the booking confirmation screen.</span>}
+          </div>
+          <div className="bwb-field">
+            <label htmlFor="bwb-contact">Email or phone number <span className="bwb-req" aria-hidden="true">*</span></label>
+            <input id="bwb-contact" type="text" inputMode="email" value={contact} onChange={(e) => setContact(e.target.value)} autoComplete="email"
+              aria-required="true" aria-invalid={!!errors.contact} aria-describedby={errors.contact ? 'bwb-contact-err' : undefined} />
+            {errors.contact && <span id="bwb-contact-err" className="bwb-error">{errors.contact}</span>}
+          </div>
+          <div className="bwb-nav" style={{ justifyContent: 'flex-start' }}>
+            <button type="submit" className="bwb-btn" disabled={busy}>{busy ? 'Sending…' : 'Email me a link'}</button>
+            <a className="bwb-btn ghost" href="/booking">Book an appointment</a>
+          </div>
+        </form>
+      )}
+      {result?.kind === 'ok' && (
+        <div className="bwb-nav" style={{ justifyContent: 'flex-start' }}>
+          <a className="bwb-btn ghost" href="/">Back to home</a>
+          <button type="button" className="bwb-btn link" onClick={() => setResult(null)}>Try different details</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function ManagePage({ apiBase }: { apiBase: string }) {
   const call = useMemo(() => createBookingApi(apiBase), [apiBase]);
   const token = useRef(readToken(typeof window !== 'undefined' ? window.location.hash : ''));
   const headers = useMemo(() => ({ [TOKEN_HEADER]: token.current }), []);
-  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; booking: any }>({ kind: 'loading' });
+  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'lookup' } | { kind: 'error'; message: string } | { kind: 'ready'; booking: any }>(
+    token.current ? { kind: 'loading' } : { kind: 'lookup' },
+  );
   const [mode, setMode] = useState<'view' | 'cancel' | 'reschedule'>('view');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -47,10 +117,7 @@ export function ManagePage({ apiBase }: { apiBase: string }) {
   }, []);
 
   const load = useCallback(() => {
-    if (!token.current) {
-      setState({ kind: 'error', message: 'This link is incomplete. Please open the full link from your confirmation email.' });
-      return;
-    }
+    if (!token.current) return; // no link: the lookup form is shown
     call('manage', {}, headers)
       .then((booking) => setState({ kind: 'ready', booking }))
       .catch((e) => setState({ kind: 'error', message: e.message }));
@@ -144,7 +211,17 @@ export function ManagePage({ apiBase }: { apiBase: string }) {
       <main className="bwb-layout" style={{ gridTemplateColumns: 'minmax(0, 760px)', justifyContent: 'center' }}>
         <div className="bwb-main">
           {state.kind === 'loading' && <div className="bwb-card" aria-busy="true"><span className="bwb-sr">Loading your booking…</span>{[70, 90, 50].map((w, i) => <div key={i} className="bwb-skel" style={{ width: `${w}%` }} />)}</div>}
-          {state.kind === 'error' && <div className="bwb-card" role="alert"><h1>We couldn't open this booking</h1><p className="bwb-lead">{state.message}</p><a className="bwb-btn ghost" href="/booking">Book an appointment</a></div>}
+          {state.kind === 'lookup' && <LookupForm call={call} />}
+          {state.kind === 'error' && (
+            <div className="bwb-card" role="alert">
+              <h1>We couldn't open this booking</h1>
+              <p className="bwb-lead">{state.message}</p>
+              <div className="bwb-nav" style={{ justifyContent: 'flex-start' }}>
+                <a className="bwb-btn" href="/booking/manage" onClick={(e) => { e.preventDefault(); window.history.replaceState(null, '', '/booking/manage'); token.current = ''; setState({ kind: 'lookup' }); }}>Get a new link</a>
+                <a className="bwb-btn ghost" href="/booking">Book an appointment</a>
+              </div>
+            </div>
+          )}
           {notice && <div className={`bwb-alert ${notice.kind}`} role={notice.kind === 'err' ? 'alert' : 'status'}>{notice.text}</div>}
           {booking && (
             <section className="bwb-card" aria-labelledby="bwb-h">

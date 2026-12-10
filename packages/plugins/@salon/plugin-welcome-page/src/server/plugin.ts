@@ -1,16 +1,17 @@
 import { Plugin } from '@nocobase/server';
 import { BookingError, BookingService } from './booking/service';
+import { normalizeReference } from './booking/lookup';
 import { FixedWindowLimiter } from './booking/rate-limit';
 
 const PUBLIC_RESOURCE = 'publicBooking';
-const PUBLIC_ACTIONS = ['catalog', 'options', 'dates', 'slots', 'sendCode', 'verifyCode', 'book', 'manage', 'cancel', 'rescheduleOptions', 'reschedule'];
+const PUBLIC_ACTIONS = ['catalog', 'options', 'dates', 'slots', 'sendCode', 'verifyCode', 'book', 'manage', 'cancel', 'rescheduleOptions', 'reschedule', 'requestManageLink'];
 const BOOKING_TABLES = ['onlineBookings', 'onlineBookingVerifications', 'onlineBookingRequests', 'onlineBookingSettings'];
 // Admin may edit the settings row; every other booking table is read-only for Admin and closed to everyone else.
 const ADMIN_EDITABLE: Record<string, string[]> = { onlineBookingSettings: ['list', 'get', 'update'] };
 const SESSION_HEADER = 'x-booking-session';
 const TOKEN_HEADER = 'x-booking-token';
 const MIN_15 = 15 * 60 * 1000;
-type LimiterKey = 'read' | 'catalog' | 'sendCodeIp' | 'sendCodeEmail' | 'verify' | 'book' | 'manage' | 'change';
+type LimiterKey = 'read' | 'catalog' | 'sendCodeIp' | 'sendCodeEmail' | 'verify' | 'book' | 'manage' | 'change' | 'lookupIp' | 'lookupRef';
 
 /**
  * Public pages of the BeautyWithin portal:
@@ -32,6 +33,9 @@ export class PluginWelcomePageServer extends Plugin {
     book: new FixedWindowLimiter(10, MIN_15),
     manage: new FixedWindowLimiter(60, MIN_15),
     change: new FixedWindowLimiter(10, MIN_15),
+    // "Manage My Appointment" lookups: per IP, and per booking reference (guessing contacts for one reference).
+    lookupIp: new FixedWindowLimiter(5, MIN_15),
+    lookupRef: new FixedWindowLimiter(3, MIN_15),
   };
 
   get booking(): BookingService {
@@ -125,6 +129,11 @@ export class PluginWelcomePageServer extends Plugin {
         cancel: run('change', (ctx) => this.booking.cancel(ctx.get(TOKEN_HEADER), values(ctx).reason)),
         rescheduleOptions: run('manage', (ctx) => this.booking.rescheduleOptions(ctx.get(TOKEN_HEADER), pick(values(ctx), ['month', 'date']))),
         reschedule: run('change', (ctx) => this.booking.reschedule(ctx.get(TOKEN_HEADER), values(ctx).startTime)),
+        requestManageLink: run('lookupIp', async (ctx) => {
+          const ref = normalizeReference(values(ctx).reference);
+          if (ref) limit(this.limiters.lookupRef, `ref:${ref}`, ctx);
+          return this.booking.requestManageLink(pick(values(ctx), ['reference', 'contact']));
+        }),
       },
     });
     this.app.acl.allow(PUBLIC_RESOURCE, PUBLIC_ACTIONS, 'public');

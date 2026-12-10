@@ -19,7 +19,7 @@ try {
 
 const React = ctx.React; const antd = ctx.antd; const dayjs = ctx.dayjs;
 const { useState, useEffect, useRef } = React;
-const { Input, Select, DatePicker, Button, Space, Upload, message, Tooltip, Modal, Radio, Checkbox, Alert, Tag, Popover, Dropdown, Tabs } = antd;
+const { Input, Select, DatePicker, Button, Space, Upload, message, Tooltip, Modal, Radio, Checkbox, Alert, Tag, Popover, Dropdown, Tabs, Popconfirm } = antd;
 const h = React.createElement;
 const clean = (s) => String(s ?? '').replace(/^\{\{\s*t\(\s*["'](.*)["']\s*\)\s*\}\}$/, '$1');
 // Resolve the customers table on this page dynamically so the toolbar survives block uid changes. CFG.table is a last resort.
@@ -118,13 +118,14 @@ const hasOtherFilters = (st) => !!((st.q || '').trim() || Object.values(st.sel).
 // ---- Send message (SMS / email) -------------------------------------------------------------------------------
 // Each recipient and channel becomes one row in the customerMessages outbox (status "queued"); the workflow
 // "Deliver customer messages" sends it. See docs/customer-activity-filters.md, section "Sending messages".
-const MSG = /*CUSTOMER_MESSAGING*/{"collection":"customerMessages","emailChannel":"customer-email","pageTitle":"Customer messages"};
+const MSG = /*CUSTOMER_MESSAGING*/{"collection":"customerMessages","templatesCollection":"smsTemplates","emailChannel":"customer-email","pageTitle":"Customer messages"};
 const CHANNEL_OPTS = [{ value: 'sms', label: 'SMS' }, { value: 'email', label: 'Email' }];
 const renderTemplate = (template, customer) => {
   const values = { firstName: customer.firstName || '', lastName: customer.lastName || '', fullName: [customer.firstName, customer.lastName].filter(Boolean).join(' ') };
   return String(template || '').replace(/\{\{\s*(firstName|lastName|fullName)\s*\}\}/g, (_, key) => values[key]);
 };
 const SMS_LIMIT = 320;
+const TEMPLATE_CAP = 50; // most saved SMS templates (US-42); enforced here in the dialog
 const EMAIL_WRAP = (inner) => '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#111827;max-width:640px">' + inner + '</div>';
 const escapeHtml = (s) => String(s || '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const textToHtml = (s) => '<p>' + escapeHtml(s).replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br/>') + '</p>';
@@ -141,7 +142,7 @@ function RichEditor({ html, onChange, placeholder }) {
   const [imageUrl, setImageUrl] = useState('');
   const [uploading, setUploading] = useState(false);
   const savedRange = useRef(null);
-  useEffect(() => { if (ref.current && ref.current.innerHTML !== (html || '')) ref.current.innerHTML = html || ''; }, []);
+  useEffect(() => { if (ref.current && ref.current.innerHTML !== (html || '')) ref.current.innerHTML = html || ''; }, [html]);
   const emit = () => { const el = ref.current; if (el) onChange({ html: el.innerHTML, text: el.innerText || '' }); };
   const doc = () => ref.current.ownerDocument;
   const exec = (cmd, arg) => { ref.current.focus(); doc().execCommand(cmd, false, arg); emit(); };
@@ -222,6 +223,96 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
   const [recipients, setRecipients] = useState(null);
   const [sending, setSending] = useState(false);
   const [emailChannelOk, setEmailChannelOk] = useState(null);
+  const [templates, setTemplates] = useState([]);
+  const [templatesOk, setTemplatesOk] = useState(false); // false while loading or when the list cannot be read: the controls stay hidden
+  const [tplVersion, setTplVersion] = useState(0);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saveDupe, setSaveDupe] = useState(null);
+  const [savingTpl, setSavingTpl] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [manageQ, setManageQ] = useState('');
+  const [editId, setEditId] = useState(null);
+  const [editName, setEditName] = useState('');
+  const [editErr, setEditErr] = useState('');
+  const [busyId, setBusyId] = useState(null);
+
+  // Saved templates for the "Load template" control. Reloaded on every open; if the collection is missing or the
+  // user cannot read it, the control simply stays hidden.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await req(MSG.templatesCollection + ':list', { paginate: false, sort: ['name'], fields: ['id', 'name', 'body'] });
+        if (!cancelled) { setTemplates(r.data || []); setTemplatesOk(true); }
+      } catch (e) { if (!cancelled) { setTemplates([]); setTemplatesOk(false); } }
+    })();
+    return () => { cancelled = true; };
+  }, [open, tplVersion]);
+  // Fills the message with the template's text; {{firstName}} etc. stay literal for renderTemplate.
+  const applyTemplate = (id) => {
+    const t = templates.find((x) => x.id === id);
+    if (!t) return;
+    const fill = () => {
+      const text = t.body || '';
+      setBody(text);
+      setBodyHtml(text ? textToHtml(text) : '');
+    };
+    if (body.trim() || bodyHtml.trim()) Modal.confirm({ title: 'Replace the current message?', content: 'Loading "' + t.name + '" replaces what you have typed.', okText: 'Replace', onOk: fill });
+    else fill();
+  };
+
+  // "Save as template": saves the current message text (placeholders stay literal) under a name. A name that already
+  // exists asks to overwrite or rename; the 50-template cap blocks new names (overwriting is still allowed).
+  const cleanName = (s) => s.trim().replace(/\s+/g, ' ');
+  const atCap = templates.length >= TEMPLATE_CAP;
+  const openSave = () => { setSaveName(''); setSaveError(''); setSaveDupe(null); setSaveOpen(true); };
+  const saveTemplate = async (overwriteId) => {
+    const name = cleanName(saveName);
+    if (!name) { setSaveError('Enter a name for the template.'); return; }
+    if (!body.trim()) { setSaveError('The message is empty. Write a message before saving it as a template.'); return; }
+    const dupe = templates.find((t) => cleanName(t.name).toLowerCase() === name.toLowerCase());
+    if (dupe && overwriteId !== dupe.id) { setSaveError(''); setSaveDupe(dupe); return; }
+    if (!dupe && atCap) { setSaveError('Use an existing name to overwrite it, or delete a template first.'); return; }
+    setSavingTpl(true);
+    try {
+      if (dupe) await ctx.api.request({ url: MSG.templatesCollection + ':update', method: 'post', params: { filterByTk: dupe.id }, data: { name, body } });
+      else await ctx.api.request({ url: MSG.templatesCollection + ':create', method: 'post', data: { name, body } });
+      message.success(dupe ? 'Template "' + name + '" updated.' : 'Template "' + name + '" saved.');
+      setSaveOpen(false); setTplVersion((n) => n + 1);
+    } catch (e) { setSaveError('Could not save the template: ' + errText(e)); }
+    finally { setSavingTpl(false); }
+  };
+
+  // "Manage": rename, update the text of (with the current message), or delete a saved template. Deleting never touches
+  // the message being written. A rename may not reuse another template's name.
+  const tplCall = async (action, id, data, done) => {
+    setBusyId(id);
+    try { await ctx.api.request({ url: MSG.templatesCollection + ':' + action, method: 'post', params: { filterByTk: id }, data }); message.success(done); setTplVersion((n) => n + 1); return true; }
+    catch (e) { message.error(errText(e)); return false; } finally { setBusyId(null); }
+  };
+  const renameTpl = async (t) => {
+    const name = cleanName(editName);
+    if (!name) { setEditErr('Enter a name.'); return; }
+    if (templates.some((x) => x.id !== t.id && cleanName(x.name).toLowerCase() === name.toLowerCase())) { setEditErr('Another template already has this name.'); return; }
+    if (await tplCall('update', t.id, { name }, 'Renamed to "' + name + '".')) setEditId(null);
+  };
+  const manageRow = (t) => h('div', { key: t.id, style: { borderBottom: '1px solid #f0f0f0', padding: '8px 0' } },
+    editId === t.id
+      ? h('div', null,
+        h(Space.Compact, { size: 'large', style: { width: '100%' } },
+          h(Input, { value: editName, maxLength: 80, autoFocus: true, status: editErr ? 'error' : undefined, onChange: (e) => { setEditName(e.target.value); setEditErr(''); }, onPressEnter: () => renameTpl(t) }),
+          h(Button, { type: 'primary', loading: busyId === t.id, onClick: () => renameTpl(t) }, 'Save'),
+          h(Button, { onClick: () => setEditId(null) }, 'Cancel')),
+        editErr && h('div', { style: { color: '#dc2626', fontSize: 12, marginTop: 4 } }, editErr))
+      : h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' } },
+        h('div', { style: { flex: '1 1 180px', minWidth: 0 } }, h('div', { style: { fontWeight: 600 } }, t.name), h('div', { style: { fontSize: 12, color: '#6b7280', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, t.body)),
+        h(Button, { size: 'large', onClick: () => { setEditId(t.id); setEditName(t.name); setEditErr(''); } }, 'Rename'),
+        h(Popconfirm, { title: 'Replace the text of "' + t.name + '" with the current message?', okText: 'Update', disabled: !body.trim(), onConfirm: () => tplCall('update', t.id, { body }, 'Updated "' + t.name + '".') }, h(Button, { size: 'large', disabled: !body.trim(), loading: busyId === t.id }, 'Update text')),
+        h(Popconfirm, { title: 'Delete "' + t.name + '"?', okText: 'Delete', okButtonProps: { danger: true }, onConfirm: () => tplCall('destroy', t.id, undefined, 'Deleted "' + t.name + '".') }, h(Button, { size: 'large', danger: true }, 'Delete'))));
+  const manageList = templates.filter((t) => t.name.toLowerCase().includes(manageQ.trim().toLowerCase()));
 
   useEffect(() => { if (open) { setAudience(selected.length ? 'selected' : 'view'); setRecipients(null); } }, [open]);
   // Load the recipients' contact details (only id, names, email, phone) for the chosen audience.
@@ -299,8 +390,30 @@ function SendMessageDialog({ open, onClose, selected, viewFilter, viewCount }) {
     wantsEmail && h('div', null, h('div', { style: { fontWeight: 600, marginBottom: 6 } }, 'Subject (email)'),
       h(Input, { value: subject, maxLength: 150, onChange: (e) => setSubject(e.target.value), placeholder: 'We miss you, {{firstName}}!' })),
     h('div', null, h('div', { style: { fontWeight: 600, marginBottom: 6 } }, wantsEmail ? 'Message' + (wantsSms ? ' (the SMS gets the plain text)' : '') : 'Message'),
+      templatesOk && h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
+        h(Select, { showSearch: true, value: null, placeholder: 'Load template', style: { flex: '1 1 200px', minWidth: 0 }, optionFilterProp: 'label', notFoundContent: templates.length ? 'No matching templates' : 'No templates yet', options: templates.map((t) => ({ value: t.id, label: t.name })), onChange: applyTemplate }),
+        h(Button, { size: 'large', onClick: openSave, disabled: !body.trim() }, 'Save as template'),
+        h(Button, { size: 'large', onClick: () => { setManageQ(''); setEditId(null); setManageOpen(true); } }, 'Manage')),
+      templatesOk && h(Modal, { open: manageOpen, title: 'Manage templates', onCancel: () => setManageOpen(false), footer: null, destroyOnClose: true, width: 560 },
+        h(Input, { allowClear: true, value: manageQ, placeholder: 'Search templates', onChange: (e) => setManageQ(e.target.value), style: { marginBottom: 8 } }),
+        manageList.length ? h('div', { style: { maxHeight: '60vh', overflowY: 'auto' } }, manageList.map(manageRow))
+          : h('div', { style: { color: '#6b7280', padding: '12px 0' } }, templates.length ? 'No matching templates' : 'No templates yet')),
+      templatesOk && h(Modal, {
+        open: saveOpen, title: 'Save as template', onCancel: () => setSaveOpen(false), destroyOnClose: true,
+        footer: [h(Button, { key: 'cancel', size: 'large', onClick: () => setSaveOpen(false) }, 'Cancel'),
+          saveDupe ? h(Button, { key: 'overwrite', size: 'large', type: 'primary', danger: true, loading: savingTpl, onClick: () => saveTemplate(saveDupe.id) }, 'Overwrite "' + saveDupe.name + '"')
+            : h(Button, { key: 'save', size: 'large', type: 'primary', loading: savingTpl, onClick: () => saveTemplate() }, 'Save')],
+      },
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+          h('div', null, h('div', { style: { fontWeight: 600, marginBottom: 6 } }, 'Template name'),
+            h(Input, { value: saveName, maxLength: 80, autoFocus: true, status: saveError ? 'error' : undefined, placeholder: 'e.g. Appointment Reminder', onChange: (e) => { setSaveName(e.target.value); setSaveError(''); setSaveDupe(null); }, onPressEnter: () => saveTemplate(saveDupe ? saveDupe.id : undefined) }),
+            saveError && h('div', { style: { color: '#dc2626', fontSize: 12, marginTop: 4 } }, saveError)),
+          saveDupe && h(Alert, { type: 'warning', showIcon: true, message: 'A template named "' + saveDupe.name + '" already exists.', description: 'Overwrite it with this message, or change the name above to save a new template.' }),
+          atCap && h(Alert, { type: 'warning', showIcon: true, message: 'Template limit of ' + TEMPLATE_CAP + ' reached.', description: 'New names cannot be saved. Overwrite an existing template or delete one first.' }),
+          wantsSms && body.length > SMS_LIMIT && h('div', { style: { color: '#dc2626', fontSize: 12 } }, 'This message is ' + body.length + ' characters, over the ' + SMS_LIMIT + '-character SMS limit. You will need to shorten it before sending.'),
+          h('div', { style: { fontSize: 12, color: '#6b7280' } }, 'Saves the message text as written. Placeholders such as {{firstName}} are kept and filled in for each customer when you send. (' + templates.length + ' of ' + TEMPLATE_CAP + ' templates used)'))),
       wantsEmail
-        ? h(RichEditor, { html: bodyHtml, onChange: ({ html: nextHtml, text }) => { setBodyHtml(nextHtml); setBody(text.replace(/ /g, ' ').trim()); }, placeholder: 'Hi {{firstName}}, it has been a while since your last visit. Book this month and enjoy 15% off.' })
+        ? h(RichEditor, { html: bodyHtml || (body ? textToHtml(body) : ''), onChange: ({ html: nextHtml, text }) => { setBodyHtml(nextHtml); setBody(text.replace(/ /g, ' ').trim()); }, placeholder: 'Hi {{firstName}}, it has been a while since your last visit. Book this month and enjoy 15% off.' })
         : h(Input.TextArea, { value: body, rows: 5, onChange: (e) => { setBody(e.target.value); setBodyHtml(''); }, placeholder: 'Hi {{firstName}}, it has been a while since your last visit. Book this month and enjoy 15% off.' }),
       h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 12, color: smsTooLong ? '#dc2626' : '#6b7280', marginTop: 4 } },
         h('span', null, 'Placeholders: ', h(Tag, null, '{{firstName}}'), h(Tag, null, '{{lastName}}'), h(Tag, null, '{{fullName}}')),

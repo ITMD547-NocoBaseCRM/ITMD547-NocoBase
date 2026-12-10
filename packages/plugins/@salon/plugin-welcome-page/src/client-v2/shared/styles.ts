@@ -91,6 +91,23 @@ export const welcomeStyles = `
 .swp-cta-arrow { transition: transform 0.25s ease; }
 .swp-cta:hover .swp-cta-arrow { transform: translateX(4px); }
 .swp-note { display: inline-flex; align-items: center; gap: 8px; color: var(--swp-ink-soft); font-size: 0.92rem; }
+.swp-cta svg { flex: none; }
+/* Secondary customer action: same shape as the primary button, outlined. */
+.swp-cta-secondary { background: rgba(255, 255, 255, 0.75); color: var(--swp-accent-deep); box-shadow: inset 0 0 0 2px var(--swp-accent); }
+.swp-cta-secondary:hover { background: #ffffff; color: var(--swp-accent-deep); box-shadow: inset 0 0 0 2px var(--swp-accent-deep), 0 10px 22px rgba(110, 58, 46, 0.14); }
+p.swp-note { display: block; margin: 16px 0 0; }
+
+/* Staff Login (header): small, quiet, clearly separate from the customer buttons. */
+.swp-header-nav { margin-left: auto; }
+.swp-staff {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; padding: 0 16px; border-radius: 999px;
+  color: var(--swp-ink); font-size: 0.92rem; font-weight: 600; text-decoration: none;
+  background: rgba(255, 255, 255, 0.6); box-shadow: inset 0 0 0 1px rgba(43, 29, 26, 0.22);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+.swp-staff:hover { background: #ffffff; box-shadow: inset 0 0 0 1px var(--swp-ink); }
+.swp-staff:active { background: var(--swp-blush); }
 
 /* Decorative visual */
 .swp-visual { position: relative; aspect-ratio: 1 / 1; max-width: 440px; width: 100%; justify-self: center; }
@@ -162,6 +179,7 @@ export const welcomeStyles = `
   .swp-features { padding: 0 16px 48px; }
   .swp-grid { grid-template-columns: 1fr; }
   .swp-cta { width: 100%; }
+  .swp-staff { padding: 0 12px; font-size: 0.86rem; }
   .swp-footer { padding: 20px 16px; justify-content: center; text-align: center; }
 }
 

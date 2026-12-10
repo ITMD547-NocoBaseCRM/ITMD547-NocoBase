@@ -202,9 +202,9 @@ export class OnsiteVerification {
     return true;
   }
 
+  /** Settings → Attendance Settings (registered by the CRM plugin's client). */
   private async settingsPageLink() {
-    const route = plain(await this.repo('desktopRoutes').findOne({ filter: { title: 'Attendance Settings', type: 'flowPage' }, fields: ['schemaUid'] }));
-    return route?.schemaUid ? `/admin/${route.schemaUid}` : null;
+    return '/admin/settings/attendance-settings';
   }
 
   private async afterFailure(reason: string, c: VerificationContext, e: Partial<OnsiteEvidence>, s: SecuritySettings) {

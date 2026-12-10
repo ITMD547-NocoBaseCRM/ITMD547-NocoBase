@@ -241,6 +241,10 @@ test('customer messaging definitions are consistent: fields, workflow nodes and 
   const code = page.readToolbarScript();
   assert.ok(code.includes(`"collection":"${m.MESSAGES_COLLECTION}"`) && code.includes(`"emailChannel":"${m.EMAIL_CHANNEL_NAME}"`), 'toolbar does not carry the messaging settings');
   assert.ok(!code.includes('/*CUSTOMER_MESSAGING*/'));
+  assert.ok(code.includes(`"templatesCollection":"${m.TEMPLATES_COLLECTION}"`), 'toolbar does not carry the templates collection');
+  assert.ok(code.includes('const TEMPLATE_CAP = 50;') && code.includes('Save as template') && code.includes('Manage templates'), 'toolbar lacks the save-as-template or manage-templates controls, or the 50 cap');
+  const templateFields = m.templatesCollectionDefinition().fields.map((f) => f.name);
+  for (const name of ['name', 'body', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy']) assert.ok(templateFields.includes(name), `smsTemplates lacks ${name}`);
 });
 
 test('the toolbar script embeds the rules, has no placeholder left and parses as an async module body', () => {
@@ -267,4 +271,11 @@ test('the rules script works when evaluated as browser code (no module, no requi
   assert.equal(typeof sandbox.__out.filter, 'function');
   // Objects from another vm context are never reference-equal, so compare their JSON.
   assert.equal(flat(sandbox.__out.filter({ activity: 'repeat', months: 3, now: NOW })), flat({ visitCount: { $gte: 2 } }));
+});
+
+test('saved SMS templates are open to Admin, Manager and Reception only, with full actions', () => {
+  const m = require('./customer-messaging');
+  assert.deepEqual([...m.TEMPLATE_ROLES].sort(), ['admin', 'manager', 'r_receptionist']);
+  assert.deepEqual(m.templateRoleActions().map((a) => a.name), ['view', 'create', 'update', 'destroy']);
+  assert.ok(!m.TEMPLATE_ROLES.includes('r_staff'), 'Staff Tech must not have access');
 });

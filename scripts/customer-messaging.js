@@ -15,6 +15,7 @@
 // the Customers toolbar (the Send message button lives there: scripts/ui/customers-toolbar.js).
 
 const MESSAGES_COLLECTION = 'customerMessages';
+const TEMPLATES_COLLECTION = 'smsTemplates';
 const EMAIL_CHANNEL_NAME = 'customer-email';
 const DELIVERY_WORKFLOW_TITLE = 'Deliver customer messages';
 const MESSAGES_PAGE_TITLE = 'Customer messages';
@@ -91,6 +92,45 @@ function messagesCollectionDefinition() {
       ...systemFields(),
     ],
   };
+}
+
+// Saved SMS templates (US-42). The body keeps the same placeholder tokens as customer messages ({{firstName}},
+// {{lastName}}, {{fullName}}; see renderTemplate) as literal text. Appointment placeholders are not supported because
+// the Send message dialog has no appointment data. The 50-template cap, name uniqueness and access rules are handled
+// separately.
+function templatesCollectionDefinition() {
+  return {
+    name: TEMPLATES_COLLECTION,
+    title: 'SMS Templates',
+    template: 'general',
+    logging: true,
+    createdBy: true,
+    updatedBy: true,
+    createdAt: true,
+    updatedAt: true,
+    titleField: 'name',
+    description: 'Saved SMS message templates a salon owner can reuse instead of writing each message from scratch.',
+    fields: [
+      text('name', 'Template name'),
+      text('body', 'Message', 'TextArea'),
+      ...systemFields(),
+    ],
+  };
+}
+
+// Who may use saved SMS templates (US-42, decided with Sandra): Manager, Admin and Reception can load, save, rename,
+// update and delete them; every other role (Staff Tech `r_staff`, `member`, ...) has no access. This is the one place
+// to change that list; `node scripts/apply-sms-template-permissions.js` writes
+// it into the NocoBase access rules, which the API enforces whatever the UI shows.
+const TEMPLATE_ROLES = ['admin', 'manager', 'r_receptionist'];
+const TEMPLATE_VIEW_FIELDS = ['id', 'name', 'body', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
+function templateRoleActions() {
+  return [
+    { name: 'view', fields: TEMPLATE_VIEW_FIELDS },
+    { name: 'create', fields: ['name', 'body'] },
+    { name: 'update', fields: ['name', 'body'] },
+    { name: 'destroy', fields: [] },
+  ];
 }
 
 // Variables available to the workflow nodes: {{$context.data.<field>}} is the new customerMessages row.
@@ -257,6 +297,8 @@ module.exports = {
   MESSAGES_PAGE_TITLE,
   SMS_WEBHOOK_PLACEHOLDER,
   STATUSES,
+  TEMPLATES_COLLECTION,
+  TEMPLATE_ROLES,
   deliveryWorkflowDefinition,
   deliveryWorkflowNodes,
   emailEnvelope,
@@ -265,4 +307,6 @@ module.exports = {
   renderTemplate,
   smsNodeConfig,
   systemFields,
+  templateRoleActions,
+  templatesCollectionDefinition,
 };
