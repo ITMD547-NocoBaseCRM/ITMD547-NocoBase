@@ -26,5 +26,9 @@ export default defineCollection({
     { type: 'date', name: 'completedAt' },
     { type: 'string', name: 'failureReason' },
     { type: 'bigInt', name: 'refundPaymentId' },
+    // Asked on every refund: does the customer still owe the refunded amount? false = the refund lowers what the
+    // appointment costs (goodwill, discount), so it is not shown as outstanding again; true = it is owed again
+    // (e.g. a payment refunded by mistake). Refunds recorded before this question existed count as owed.
+    { type: 'boolean', name: 'stillOwed', defaultValue: true },
   ],
 });

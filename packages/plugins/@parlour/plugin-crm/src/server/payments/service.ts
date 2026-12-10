@@ -118,7 +118,11 @@ export class PaymentService {
     const rows = (await this.repo('payments').find({ filter: { appointmentId }, sort: ['paymentDate', 'createdAt'], transaction })).map(plain);
     const open = (await this.repo('paymentAttempts').find({ filter: { appointmentId, status: { $in: ['created', 'open'] } }, transaction })).map(plain);
     const pendingCents = open.reduce((s: number, a: any) => s + Number(a.amountCents || 0), 0);
+    // Completed refunds the customer no longer owes lower the amount due (see paymentRefunds.stillOwed).
+    const waived = (await this.repo('paymentRefunds').find({ filter: { appointmentId, status: 'succeeded', stillOwed: false }, transaction })).map(plain);
+    const waivedCents = waived.reduce((s: number, r: any) => s + Number(r.amountCents || 0), 0);
     const summary = summarize({
+      waivedCents,
       totalCents: totalCents ?? 0,
       rows: rows.map((r: any) => ({ status: r.status, amountCents: cents(r.amount) })),
       pendingCents,
@@ -509,7 +513,7 @@ export class PaymentService {
         id: String(r.id), amountCents: cents(r.amount), status: r.status, method: r.paymentMethod, type: r.paymentType, provider: r.paymentProvider || 'manual',
         paidAt: r.paymentDate || r.createdAt, reference: r.transactionReference || null, receiptUrl: r.receiptUrl || null, card: r.cardLast4 ? `${r.cardBrand || 'card'} •••• ${r.cardLast4}` : null,
       })),
-      refunds: refundRows.map((r: any) => ({ id: String(r.id), paymentId: String(r.paymentId), amountCents: Number(r.amountCents), status: r.status, reason: r.reason, requestedBy: r.requestedByLabel, at: r.createdAt })),
+      refunds: refundRows.map((r: any) => ({ id: String(r.id), paymentId: String(r.paymentId), amountCents: Number(r.amountCents), status: r.status, reason: r.reason, stillOwed: r.stillOwed !== false, requestedBy: r.requestedByLabel, at: r.createdAt })),
       openLinks: data.openAttempts.filter((a: any) => a.source === 'payment_link').map((a: any) => ({ id: String(a.id), amountCents: Number(a.amountCents), expiresAt: a.expiresAt, url: a.checkoutUrl })),
       actions: {
         cash: settings.cashEnabled, link: settings.paymentLinksEnabled && settings.onlinePaymentsEnabled && this.onlineAvailable(), refund: finance,
@@ -611,6 +615,8 @@ export class PaymentService {
     this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can refund payments.');
     const reason = String(input?.reason || '').trim().slice(0, 500);
     if (!reason) throw new PaymentError('reason', 'Enter the reason for the refund.', 422);
+    if (typeof input?.stillOwed !== 'boolean') throw new PaymentError('still_owed', 'Choose whether the customer still owes the refunded amount.', 422);
+    const stillOwed: boolean = input.stillOwed;
     if (!KEY_RE.test(String(input?.idempotencyKey || ''))) throw new PaymentError('request', 'Please reload and try again.', 400);
     let amountCents: number;
     try {
@@ -638,11 +644,11 @@ export class PaymentService {
       refund = plain(await this.repo('paymentRefunds').create({
         values: {
           paymentId: payment.id, appointmentId: payment.appointmentId, customerId: payment.customerId, amountCents, currency: payment.currency || 'usd', reason,
-          status: 'pending', provider, idempotencyKey: input.idempotencyKey, requestedByUserId: actor.id, requestedByLabel: actor.label,
+          status: 'pending', provider, idempotencyKey: input.idempotencyKey, requestedByUserId: actor.id, requestedByLabel: actor.label, stillOwed,
         },
         transaction,
       }));
-      await this.audit('refund_requested', actor, { paymentId: payment.id, appointmentId: payment.appointmentId, refundId: refund.id }, { amountCents, provider, reason }, transaction);
+      await this.audit('refund_requested', actor, { paymentId: payment.id, appointmentId: payment.appointmentId, refundId: refund.id }, { amountCents, provider, reason, stillOwed }, transaction);
       await transaction.commit();
     } catch (error) {
       await transaction.rollback();

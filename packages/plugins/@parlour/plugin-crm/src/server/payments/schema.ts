@@ -90,13 +90,30 @@ async function addEnumOptions(app: Application) {
   }
 }
 
+/** Adds columns that newer versions of the payment tables define (no column is changed or dropped). */
+async function addMissingColumns(app: Application, collection: any) {
+  const db: any = app.db;
+  const qi = db.sequelize.getQueryInterface();
+  const tableName = collection.getTableNameWithSchema();
+  const table = await qi.describeTable(tableName);
+  for (const [name, attr] of Object.entries<any>(collection.model.rawAttributes)) {
+    const column = attr.field || name;
+    if (table[column]) continue;
+    await qi.addColumn(tableName, column, { type: attr.type, allowNull: true, ...(attr.defaultValue !== undefined ? { defaultValue: attr.defaultValue } : {}) });
+    app.logger.info(`payments: added column ${collection.name}.${column}`);
+  }
+}
+
 export async function ensurePaymentSchema(app: Application) {
   const db: any = app.db;
   for (const name of PAYMENT_TABLES) {
     const collection = db.getCollection(name);
-    if (collection && !(await collection.existsInDb())) {
+    if (!collection) continue;
+    if (!(await collection.existsInDb())) {
       await collection.sync();
       app.logger.info(`payments: created the ${name} table`);
+    } else {
+      await addMissingColumns(app, collection);
     }
   }
   const settings = db.getRepository('paymentSettings');

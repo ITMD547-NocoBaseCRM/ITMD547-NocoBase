@@ -41,4 +41,11 @@ describe('Stripe status mapping', () => {
     expect(canMoveAttempt('succeeded', 'failed')).toBe(false);
     expect(canMoveAttempt('expired', 'succeeded')).toBe(true); // late payment after expiry is still recorded
   });
+  it('a refund the customer no longer owes lowers the amount due; an owed one reopens the balance', () => {
+    const rows = [{ status: 'paid', amountCents: 12000 }, { status: 'refunded', amountCents: -2000 }];
+    expect(summarize({ totalCents: 12000, rows })).toMatchObject({ outstandingCents: 2000, waivedCents: 0, paymentStatus: 'partially_refunded' });
+    expect(summarize({ totalCents: 12000, rows, waivedCents: 2000 })).toMatchObject({ outstandingCents: 0, waivedCents: 2000, paymentStatus: 'partially_refunded' });
+    expect(summarize({ totalCents: 12000, rows, waivedCents: 50000 }).waivedCents).toBe(12000);
+    expect(summarize({ totalCents: 12000, rows, waivedCents: 2000, cancelled: true }).outstandingCents).toBe(0);
+  });
 });

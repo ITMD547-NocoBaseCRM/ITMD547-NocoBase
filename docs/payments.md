@@ -164,7 +164,8 @@ the payment history (method, card brand and last four, receipt link), and offers
 - **Create payment link**: confirmation first; shows the Stripe link once with a Copy button; a new link replaces the
   old one.
 - **Refund** (Manager, Admin; one per received payment): amount (prefilled with what can still be refunded), a
-  required reason, and for cash the confirmation that the money was returned. Stripe refunds go back to the card.
+  required reason, the "Does the customer still owe this amount?" answer (no default), and for cash the confirmation
+  that the money was returned. Stripe refunds go back to the card.
 - Cancelled appointments get no payment buttons; a paid, cancelled appointment shows the refund-review notice. An
   appointment with unpriced services allows cash only and says why.
 For Staff the server refuses the summary, and the panel renders nothing. Customers paying a desk link return to
@@ -180,6 +181,12 @@ For Staff the server refuses the summary, and the panel renders nothing. Custome
   Manager are notified.
 - **Cash:** an explicit "money returned" confirmation; no Stripe call.
 - **Fees:** not assumed to be returned.
+- **Still owed?** Every refund must answer whether the customer still owes the refunded amount
+  (`stillOwed`, no default; `paymentRefunds.stillOwed`). **No** (goodwill, discount): once the refund succeeds, the
+  amount lowers what the appointment costs, so it is not shown as outstanding again (the panel lists it as "Price
+  lowered by refunds"). **Yes** (e.g. a payment taken by mistake): the amount is outstanding again. Either way the
+  money figures (paid, refunded, `customers.totalSpent`, revenue) are the same; only the outstanding balance differs.
+  Refunds recorded before this question existed count as still owed.
 
 ### Cancellations
 
@@ -296,6 +303,12 @@ Observed, not yet changed:
 - Abandoned checkout (BW-CSYB3V, declined card, then left unpaid): after the 30-minute hold the sweep released it:
   booking `payment_expired`, appointment `cancelled`, no payment rows, nothing charged. The slot was bookable again:
   a later test booking (BW-T9JNP2) took the same technician at the same time.
+
+- "Still owed?" on refunds (test booking BW-T9JNP2, $15.00 with $5.00 cash paid, $10.00 outstanding): a $2.00 refund
+  answered **No** through the panel left $10.00 outstanding and showed "Price lowered by refunds −$2.00"; a $1.00
+  refund answered **Yes** raised it to $11.00; a refund without an answer was refused (422 `still_owed`). The
+  `stillOwed` column was added on restart; existing refunds kept "still owed". `customers.totalSpent` stayed the net
+  of money received and returned ($191.00 for the test customer).
 
 **Still to execute:** deposit (needs a deposit amount). The results will be recorded here when run.
 

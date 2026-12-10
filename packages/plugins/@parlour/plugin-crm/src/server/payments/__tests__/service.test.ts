@@ -225,20 +225,20 @@ describe('refunds', () => {
   it('only Admin / Manager refund, with a reason, never more than what is left (pending counted)', async () => {
     const { svc } = makeService();
     pay();
-    await expect(svc.refund(deskCtx('receptionist'), { paymentId: 50, amount: '10', reason: 'x', idempotencyKey: 'refundkey0000001a' })).rejects.toMatchObject({ status: 403 });
-    await expect(svc.refund(deskCtx('manager'), { paymentId: 50, amount: '10', reason: '', idempotencyKey: 'refundkey0000001a' })).rejects.toMatchObject({ code: 'reason' });
-    const r1 = await svc.refund(deskCtx('manager'), { paymentId: 50, amount: '100', reason: 'Service issue', idempotencyKey: 'refundkey0000001a' });
+    await expect(svc.refund(deskCtx('receptionist'), { paymentId: 50, amount: '10', reason: 'x', stillOwed: true, idempotencyKey: 'refundkey0000001a' })).rejects.toMatchObject({ status: 403 });
+    await expect(svc.refund(deskCtx('manager'), { paymentId: 50, amount: '10', reason: '', stillOwed: true, idempotencyKey: 'refundkey0000001a' })).rejects.toMatchObject({ code: 'reason' });
+    const r1 = await svc.refund(deskCtx('manager'), { paymentId: 50, amount: '100', reason: 'Service issue', stillOwed: true, idempotencyKey: 'refundkey0000001a' });
     expect(r1.status).toBe('pending'); // not succeeded until Stripe confirms
     expect(tables.payments.filter((p) => p.status === 'refunded')).toHaveLength(0);
-    await expect(svc.refund(deskCtx('manager'), { paymentId: 50, amount: '20.01', reason: 'more', idempotencyKey: 'refundkey0000002a' })).rejects.toMatchObject({ code: 'amount' });
-    const r2 = await svc.refund(deskCtx('admin'), { paymentId: 50, amount: '20', reason: 'more', idempotencyKey: 'refundkey0000002a' });
+    await expect(svc.refund(deskCtx('manager'), { paymentId: 50, amount: '20.01', reason: 'more', stillOwed: true, idempotencyKey: 'refundkey0000002a' })).rejects.toMatchObject({ code: 'amount' });
+    const r2 = await svc.refund(deskCtx('admin'), { paymentId: 50, amount: '20', reason: 'more', stillOwed: true, idempotencyKey: 'refundkey0000002a' });
     expect(r2.status).toBe('pending');
   });
 
   it('writes the negative refund row once when Stripe confirms', async () => {
     const { svc } = makeService();
     pay();
-    await svc.refund(deskCtx('admin'), { paymentId: 50, amount: '40', reason: 'Partial', idempotencyKey: 'refundkey0000003a' });
+    await svc.refund(deskCtx('admin'), { paymentId: 50, amount: '40', reason: 'Partial', stillOwed: true, idempotencyKey: 'refundkey0000003a' });
     const body = event('evt_r1', 'refund.updated', { id: 're_4000' });
     await svc.handleWebhook(body, 'good');
     await svc.handleWebhook(event('evt_r2', 'charge.refunded', { id: 'ch_1' }), 'good');
@@ -248,11 +248,24 @@ describe('refunds', () => {
     expect(tables.appointments[0].paymentStatus).toBe('partially_refunded');
   });
 
+  it('asks whether the refunded amount is still owed, and lowers the balance only when it is not', async () => {
+    const { svc } = makeService();
+    tables.payments.push({ id: 52, appointmentId: 1, customerId: 7, amount: 120, status: 'paid', paymentProvider: 'manual', currency: 'usd' });
+    await expect(svc.refund(deskCtx('admin'), { paymentId: 52, amount: '20', reason: 'Goodwill', idempotencyKey: 'refundkey0000005a', confirmedManual: true })).rejects.toMatchObject({ code: 'still_owed' });
+    await svc.refund(deskCtx('admin'), { paymentId: 52, amount: '20', reason: 'Goodwill', idempotencyKey: 'refundkey0000005a', confirmedManual: true, stillOwed: false });
+    let s = (await svc.appointmentSummary(1)).summary;
+    expect(s).toMatchObject({ netCents: 10000, waivedCents: 2000, outstandingCents: 0, paymentStatus: 'partially_refunded' });
+    await svc.refund(deskCtx('admin'), { paymentId: 52, amount: '30', reason: 'Charged twice by mistake', idempotencyKey: 'refundkey0000006a', confirmedManual: true, stillOwed: true });
+    s = (await svc.appointmentSummary(1)).summary;
+    expect(s).toMatchObject({ netCents: 7000, waivedCents: 2000, outstandingCents: 3000 });
+    expect(tables.paymentRefunds.map((r: any) => r.stillOwed)).toEqual([false, true]);
+  });
+
   it('refunds cash manually (no Stripe call) after confirmation', async () => {
     const { svc } = makeService();
     tables.payments.push({ id: 51, appointmentId: 1, customerId: 7, amount: 30, status: 'paid', paymentProvider: 'manual', currency: 'usd' });
-    await expect(svc.refund(deskCtx('admin'), { paymentId: 51, amount: '30', reason: 'Cancelled', idempotencyKey: 'refundkey0000004a' })).rejects.toMatchObject({ code: 'confirm' });
-    const r = await svc.refund(deskCtx('admin'), { paymentId: 51, amount: '30', reason: 'Cancelled', idempotencyKey: 'refundkey0000004a', confirmedManual: true });
+    await expect(svc.refund(deskCtx('admin'), { paymentId: 51, amount: '30', reason: 'Cancelled', stillOwed: true, idempotencyKey: 'refundkey0000004a' })).rejects.toMatchObject({ code: 'confirm' });
+    const r = await svc.refund(deskCtx('admin'), { paymentId: 51, amount: '30', reason: 'Cancelled', stillOwed: true, idempotencyKey: 'refundkey0000004a', confirmedManual: true });
     expect(r.status).toBe('succeeded');
     expect(stripe.createRefund).not.toHaveBeenCalled();
   });

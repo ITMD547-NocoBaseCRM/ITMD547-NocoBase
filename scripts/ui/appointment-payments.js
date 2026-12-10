@@ -1,4 +1,4 @@
-// BW-PAYMENTS appointment-panel v1 – Payments at the front desk, shown in the Appointment details drawer.
+// BW-PAYMENTS appointment-panel v2 – Payments at the front desk, shown in the Appointment details drawer.
 //
 // Runs in NocoBase's JS block runtime. Everything goes through the @parlour/plugin-crm payment resources:
 //   appointmentPayments:summary / recordManual / createLink – Receptionist, Manager, Admin
@@ -142,6 +142,7 @@ function RefundDialog({ payment, refundable, onClose, onDone }) {
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const [stillOwed, setStillOwed] = useState(null); // no default: staff must answer
   const [key, setKey] = useState(newKey());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -152,6 +153,7 @@ function RefundDialog({ payment, refundable, onClose, onDone }) {
     setAmount(toInput(refundable));
     setReason('');
     setConfirmed(false);
+    setStillOwed(null);
     setError(null);
     setKey(newKey());
   }, [open, payment?.id]);
@@ -161,7 +163,7 @@ function RefundDialog({ payment, refundable, onClose, onDone }) {
     setBusy(true);
     setError(null);
     try {
-      const data = { paymentId: payment.id, amount: amount.trim(), reason: reason.trim(), idempotencyKey: key };
+      const data = { paymentId: payment.id, amount: amount.trim(), reason: reason.trim(), stillOwed, idempotencyKey: key };
       if (!viaStripe) data.confirmedManual = confirmed;
       const res = await ctx.api.request({ url: 'paymentAdmin:refund', method: 'post', data, skipNotify: true });
       const out = res?.data?.data || {};
@@ -185,7 +187,7 @@ function RefundDialog({ payment, refundable, onClose, onDone }) {
       destroyOnClose: true,
       footer: [
         h(Button, { key: 'c', onClick: onClose, disabled: busy }, 'Cancel'),
-        h(Button, { key: 'ok', type: 'primary', danger: true, loading: busy, disabled: !amount.trim() || !reason.trim() || (!viaStripe && !confirmed), onClick: submit }, viaStripe ? 'Refund through Stripe' : 'Record refund'),
+        h(Button, { key: 'ok', type: 'primary', danger: true, loading: busy, disabled: !amount.trim() || !reason.trim() || stillOwed === null || (!viaStripe && !confirmed), onClick: submit }, viaStripe ? 'Refund through Stripe' : 'Record refund'),
       ],
     },
     payment
@@ -196,6 +198,17 @@ function RefundDialog({ payment, refundable, onClose, onDone }) {
           h(Typography.Text, { type: 'secondary', style: { fontSize: 12 } }, `At most ${money(refundable)} can still be refunded on this payment.`),
           h('label', null, h(Typography.Text, null, 'Refund amount'), h(Input, { prefix: '$', value: amount, inputMode: 'decimal', 'aria-label': 'Refund amount', onChange: (e) => setAmount(e.target.value) })),
           h('label', null, h(Typography.Text, null, 'Reason (required)'), h(Input.TextArea, { value: reason, maxLength: 500, autoSize: { minRows: 2, maxRows: 4 }, 'aria-label': 'Refund reason', onChange: (e) => setReason(e.target.value) })),
+          h(
+            'div',
+            { role: 'group', 'aria-label': 'Does the customer still owe this amount?' },
+            h(Typography.Text, null, 'Does the customer still owe this amount?'),
+            h(
+              Radio.Group,
+              { value: stillOwed, onChange: (e) => setStillOwed(e.target.value), style: { display: 'flex', flexDirection: 'column', marginTop: 4 } },
+              h(Radio, { value: false }, 'No – lower what this appointment costs (goodwill, discount)'),
+              h(Radio, { value: true }, 'Yes – show it as outstanding again (e.g. charged by mistake)'),
+            ),
+          ),
           viaStripe
             ? h(Alert, { type: 'info', showIcon: true, message: 'The money goes back to the card used. Stripe does not return its processing fee.' })
             : h(Checkbox, { checked: confirmed, onChange: (e) => setConfirmed(e.target.checked) }, 'I have returned this money to the customer.'),
@@ -295,6 +308,7 @@ function Panel({ appointmentId }) {
     h(Row, { label: 'Appointment total', value: d.totalKnown ? money(d.totalCents) : 'Price not set' }),
     h(Row, { label: 'Paid', value: money(d.paidCents) }),
     d.refundedCents ? h(Row, { label: 'Refunded', value: `−${money(d.refundedCents)}` }) : null,
+    d.waivedCents ? h(Row, { label: 'Price lowered by refunds', value: `−${money(d.waivedCents)}` }) : null,
     d.pendingCents ? h(Row, { label: 'In progress (not yet confirmed)', value: money(d.pendingCents) }) : null,
     d.totalKnown ? h(Row, { label: 'Outstanding', value: money(d.outstandingCents), strong: true }) : null,
   );

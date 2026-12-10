@@ -154,14 +154,17 @@ test('Admin / Manager: a cash refund needs a reason and confirmation; a Stripe r
   assert.equal(within(dialog).getByLabelText('Refund amount').value, '30.00');
   const ok = within(dialog).getByRole('button', { name: 'Record refund' });
   fireEvent.change(within(dialog).getByLabelText('Refund reason'), { target: { value: 'Service not done' } });
-  assert.equal(ok.disabled, true, 'needs the confirmation that the cash was returned');
   fireEvent.click(within(dialog).getByRole('checkbox'));
+  assert.equal(ok.disabled, true, 'needs an answer to "still owed?" (no default)');
+  fireEvent.click(within(dialog).getByLabelText(/^No – lower what this appointment costs/));
+  assert.equal(ok.disabled, false);
   fireEvent.click(ok);
   await settle(60);
   let call = requests.filter((r) => r.url === 'paymentAdmin:refund').pop();
   assert.equal(call.data.paymentId, 'p1');
   assert.equal(call.data.confirmedManual, true);
   assert.equal(call.data.reason, 'Service not done');
+  assert.equal(call.data.stillOwed, false);
 
   // Stripe: remaining refundable is $129.00 after the earlier $10 refund
   fireEvent.click(screen.getAllByRole('button', { name: 'Refund' })[1]);
@@ -169,11 +172,19 @@ test('Admin / Manager: a cash refund needs a reason and confirmation; a Stripe r
   dialog = screen.getByRole('dialog');
   assert.equal(within(dialog).getByLabelText('Refund amount').value, '129.00');
   fireEvent.change(within(dialog).getByLabelText('Refund reason'), { target: { value: 'Duplicate booking' } });
+  fireEvent.click(within(dialog).getByLabelText(/^Yes – show it as outstanding again/));
   fireEvent.click(within(dialog).getByRole('button', { name: 'Refund through Stripe' }));
   await settle(60);
   call = requests.filter((r) => r.url === 'paymentAdmin:refund').pop();
   assert.equal(call.data.paymentId, 'p3');
   assert.equal('confirmedManual' in call.data, false);
+  assert.equal(call.data.stillOwed, true);
+});
+
+test('a refund that lowered the price is shown as such, and nothing is outstanding', async () => {
+  await mount({ summary: { ...BASE, paidCents: 13900, refundedCents: 1000, netCents: 12900, waivedCents: 1000, outstandingCents: 0, paymentStatus: 'partially_refunded' } });
+  assert.ok(screen.getByText('Price lowered by refunds'));
+  assert.equal(screen.queryByRole('button', { name: 'Record payment' }), null);
 });
 
 test('a cancelled appointment offers no payment actions and flags a paid amount for review', async () => {
