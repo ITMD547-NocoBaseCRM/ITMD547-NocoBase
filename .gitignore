@@ -23,3 +23,6 @@ dist/
 storage/logs/
 storage/.pm2/
 .env.rbac-test
+
+# Local AI-agent tooling (e.g. Stripe agent skills); not part of the app
+.agents/
