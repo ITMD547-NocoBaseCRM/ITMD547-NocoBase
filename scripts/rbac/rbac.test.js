@@ -75,7 +75,13 @@ test('every staff read of personal data is scoped to the linked staff record', (
   }
   const fields = s.customers[0].fields;
   for (const f of ['email', 'address', 'dateOfBirth', 'totalSpent', 'payments', 'emailMarketingOptIn', 'notes']) assert.ok(!fields.includes(f), `staff customer field ${f}`);
-  assert.deepEqual(s.appointments.find((a) => a.name === 'update').fields, ['status', 'notes']);
+  assert.deepEqual(s.appointments.map((a) => a.name), ['view']); // appointments are read-only for Staff
+  for (const coll of ['staff', 'staffServices', 'services']) {
+    assert.ok(s[coll].every((a) => a.name === 'view'), `staff may not change ${coll}`);
+  }
+  const r = ROLES.receptionist.collections;
+  assert.ok(r.staffServices.every((a) => a.name === 'view') && r.staff.every((a) => a.name === 'view'), 'receptionist views assignments only');
+  for (const name of ['create', 'update', 'destroy']) assert.ok(ROLES.manager.collections.staffServices.some((a) => a.name === name), `manager ${name} staffServices`);
 });
 
 test('manager settings pages: reviews, availability, Staff Access, Mobile only', () => {

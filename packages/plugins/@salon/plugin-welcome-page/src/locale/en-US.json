@@ -4,7 +4,6 @@
   "Your all-in-one salon management platform.": "Your all-in-one salon management platform.",
   "Simplify customer management, appointments, services, memberships, payments, and employee scheduling from one secure platform.": "Simplify customer management, appointments, services, memberships, payments, and employee scheduling from one secure platform.",
   "Staff Login": "Staff Login",
-  "For authorized salon staff": "For authorized salon staff",
   "Everything your salon runs on": "Everything your salon runs on",
   "Customer management": "Customer management",
   "Profiles, visit history, preferences and notes in one place.": "Profiles, visit history, preferences and notes in one place.",
@@ -20,5 +19,10 @@
   "Plan shifts and availability for the whole team.": "Plan shifts and availability for the whole team.",
   "Secure access for salon staff": "Secure access for salon staff",
   "Skip to content": "Skip to content",
-  "Loading…": "Loading…"
+  "Loading…": "Loading…",
+  "Book an Appointment": "Book an Appointment",
+  "Manage My Appointment": "Manage My Appointment",
+  "Staff": "Staff",
+  "Staff Login (for salon employees)": "Staff Login (for salon employees)",
+  "No account needed to book. Salon employees: use Staff Login at the top of the page.": "No account needed to book. Salon employees: use Staff Login at the top of the page."
 }

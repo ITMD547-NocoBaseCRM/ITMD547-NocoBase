@@ -106,7 +106,25 @@ async function verifyRbac(as, ctx) {
   await probe('staff', 'cannot delete appointments', `appointments:destroy?filterByTk=${otherAppointmentId}`, 'deny', { method: 'POST' });
   await probe('staff', 'cannot export appointments', 'appointments:export', 'deny', { method: 'POST', body: {} });
   const own = rows(sAppts)[0];
-  if (own) await probe('staff', 'can re-save status of own appointment', `appointments:update?filterByTk=${own.id}`, 'allow', { method: 'POST', body: { status: own.status } });
+  // Appointments are read-only for Staff, including their own.
+  const unchanged = (r) => denied(r) || (r.ok && Array.isArray(r.json.data) && r.json.data.length === 0);
+  await probe('staff', 'cannot create appointments', 'appointments:create', 'deny', { method: 'POST', body: { staffId: graceStaffId, startTime: '2030-01-07T15:00:00.000Z', endTime: '2030-01-07T16:00:00.000Z', status: 'scheduled' } });
+  if (own) {
+    await probe('staff', 'cannot change status of own appointment', `appointments:update?filterByTk=${own.id}`, unchanged, { method: 'POST', body: { status: own.status === 'completed' ? 'scheduled' : 'completed' } });
+    await probe('staff', 'cannot cancel own appointment', `appointments:update?filterByTk=${own.id}`, unchanged, { method: 'POST', body: { status: 'cancelled' } });
+    await probe('staff', 'cannot reschedule own appointment', `appointments:update?filterByTk=${own.id}`, unchanged, { method: 'POST', body: { startTime: '2030-01-07T15:00:00.000Z', endTime: '2030-01-07T16:00:00.000Z' } });
+    await probe('staff', 'cannot reassign own appointment', `appointments:update?filterByTk=${own.id}`, unchanged, { method: 'POST', body: { staffId: otherStaffId } });
+    await probe('staff', 'cannot edit notes of own appointment', `appointments:update?filterByTk=${own.id}`, unchanged, { method: 'POST', body: { notes: 'rbac probe' } });
+    await probe('staff', 'cannot delete own appointment', `appointments:destroy?filterByTk=${own.id}`, 'deny', { method: 'POST' });
+    await probe('staff', 'cannot add services to own appointment', 'appointmentServices:create', 'deny', { method: 'POST', body: { appointmentId: own.id, serviceId: 1 } });
+  }
+  // Service assignments: Staff see their own, never change them.
+  const sLinks = await probe('staff', 'sees own service assignments', 'staffServices:list?paginate=false', 'allow');
+  rec('staff', 'service assignments are own only', rows(sLinks).every((l) => String(l.staffId) === String(graceStaffId)), `${rows(sLinks).length} rows`);
+  await probe('staff', 'cannot add a service assignment', 'staffServices:create', 'deny', { method: 'POST', body: { staffId: graceStaffId, serviceId: 1 } });
+  if (rows(sLinks)[0]) await probe('staff', 'cannot remove a service assignment', `staffServices:destroy?filterByTk=${rows(sLinks)[0].id}`, 'deny', { method: 'POST' });
+  await probe('staff', 'cannot change own assigned services', `staff:update?filterByTk=${graceStaffId}`, unchanged, { method: 'POST', body: { services: [] } });
+  await probe('staff', 'cannot change assigned services through the association', `staff/${graceStaffId}/services:set`, 'deny', { method: 'POST', body: [] });
   await probe('staff', 'dashboard-style related paths work (customer name, service name)', 'appointments:list?pageSize=3&fields[]=id&fields[]=customer.firstName&fields[]=appointmentServices.service.name',
     (r) => r.ok && rows(r).length > 0 && rows(r).every((a) => a.customer && 'firstName' in a.customer));
   await probe('staff', 'related customer record is trimmed (no email/address/consent)', 'appointments:list?pageSize=5&appends[]=customer&fields[]=id&fields[]=customer.email',
@@ -133,6 +151,10 @@ async function verifyRbac(as, ctx) {
   await probe('staff', 'cannot record consent', 'communication_consent_events:create', 'deny', { method: 'POST', body: {} });
 
   // ---------- Receptionist ----------
+  const rLinks = await probe('receptionist', 'views employee-service assignments', 'staffServices:list?pageSize=5', 'allow');
+  await probe('receptionist', 'cannot add a service assignment', 'staffServices:create', 'deny', { method: 'POST', body: { staffId: graceStaffId, serviceId: 1 } });
+  if (rows(rLinks)[0]) await probe('receptionist', 'cannot remove a service assignment', `staffServices:destroy?filterByTk=${rows(rLinks)[0].id}`, 'deny', { method: 'POST' });
+  await probe('receptionist', 'cannot change assigned services through the association', `staff/${graceStaffId}/services:set`, 'deny', { method: 'POST', body: [] });
   const rCust = await probe('receptionist', 'lists customers', 'customers:list?pageSize=5', 'allow');
   rec('receptionist', 'customer spend hidden', rows(rCust).every((c) => !('totalSpent' in c) && !('payments' in c)), Object.keys(rows(rCust)[0] || {}).length + ' fields');
   await probe('receptionist', 'lists appointments', 'appointments:list?pageSize=5', 'allow');

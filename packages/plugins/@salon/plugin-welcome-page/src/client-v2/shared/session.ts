@@ -1,5 +1,8 @@
 /** Router-relative paths. The modern client's router adds its `/v` basename automatically. */
 export const SIGN_IN_PATH = '/signin';
+/** Public booking pages (same plugin; no sign-in). */
+export const BOOKING_PATH = '/booking';
+export const MANAGE_BOOKING_PATH = '/booking/manage';
 /** Same target NocoBase's own root redirect uses; AdminLayout then opens the user's first page. */
 export const DASHBOARD_PATH = '/admin';
 

@@ -8,6 +8,16 @@ export class PluginCrmClientV2 extends Plugin {
         loader: () => import('./models/ThemeToggleTopbarActionModel'),
       },
     });
+
+    // Settings → Attendance Settings (/v client); same page as the legacy client's.
+    this.pluginSettingsManager.addMenuItem({ key: 'attendance-settings', title: 'Attendance Settings', icon: 'SafetyCertificateOutlined', aclSnippet: 'pm.attendance-settings' });
+    this.pluginSettingsManager.addPageTabItem({
+      menuKey: 'attendance-settings',
+      key: 'index',
+      title: 'Attendance Settings',
+      aclSnippet: 'pm.attendance-settings',
+      componentLoader: () => import('./pages/AttendanceSettingsV2'),
+    });
   }
 }
 
