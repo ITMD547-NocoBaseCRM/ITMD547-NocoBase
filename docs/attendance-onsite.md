@@ -193,7 +193,7 @@ The 15-minute attendance check also does housekeeping. It deletes:
   - `src/client/plugin.tsx`
   - `src/client/attendance/KioskPage.tsx`, `KioskRouteV1.tsx`
   - `scanner.tsx` (camera + jsQR / BarcodeDetector)
-- **Settings page:** `src/client-v2/shared/AttendanceSettingsPage.tsx` (shared), registered in `src/client/plugin.tsx` (`attendance/AttendanceSettingsV1.tsx`) and `src/client-v2/plugin.tsx` (`pages/AttendanceSettingsV2.tsx`). It was first a JS block on a portal page (`scripts/ui/attendance-settings.js`, kept for reference).
+- **Settings page:** `src/client-v2/shared/AttendanceSettingsPage.tsx` (shared), registered in `src/client/plugin.tsx` (`attendance/AttendanceSettingsV1.tsx`) and `src/client-v2/plugin.tsx` (`pages/AttendanceSettingsV2.tsx`). It was first a JS block on a portal menu page (`scripts/ui/attendance-settings.js`, kept for reference); that menu page was removed on 2026-12-10 once the Settings page was verified (backup: `scripts/backups/attendance-settings-menu-page.backup.json`).
 - **UI block:**
   `scripts/ui/my-attendance.js` (v2: scanner, specific errors, correction fallback).
 - **Tests:** `__tests__/network.test.ts` (9), `onsite-core.test.ts` (12), `onsite.test.ts` (7).
