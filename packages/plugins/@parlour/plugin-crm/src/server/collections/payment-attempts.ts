@@ -36,5 +36,7 @@ export default defineCollection({
     // Membership sign-up links (purpose membership_signup): the plan, and the manual membership being switched.
     { type: 'bigInt', name: 'membershipPlanId' },
     { type: 'bigInt', name: 'convertsMembershipId' },
+    // Package payment links (purpose package_purchase).
+    { type: 'bigInt', name: 'packagePurchaseId' },
   ],
 });

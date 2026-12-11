@@ -187,6 +187,44 @@ test('a refund that lowered the price is shown as such, and nothing is outstandi
   assert.equal(screen.queryByRole('button', { name: 'Record payment' }), null);
 });
 
+test('package credits: use one for a covered service, show it as covered, and give it back with a reason', async () => {
+  const summary = {
+    ...BASE,
+    payments: [],
+    paidCents: 0,
+    netCents: 0,
+    outstandingCents: 13900,
+    paymentStatus: 'unpaid',
+    credits: [
+      { lineId: 'l1', serviceId: '21', serviceName: 'Facial', priceCents: 7500, covered: null, options: [{ purchaseId: 'p1', name: 'Facial package of 3', remaining: 3, expiresAt: null }] },
+      { lineId: 'l2', serviceId: '22', serviceName: 'Wax', priceCents: 6400, covered: null, options: [] },
+    ],
+  };
+  const { requests } = await mount({ summary, onAction: () => ({ useId: 'u1', remaining: 2 }) });
+  const group = screen.getByRole('group', { name: 'Package credits' });
+  assert.equal(within(group).queryByText(/Wax/), null, 'lines without credits are not listed');
+  fireEvent.click(within(group).getByRole('button', { name: 'Use Facial package of 3 credit (3 left)' }));
+  await settle();
+  assert.ok(screen.getByText(/2 credits left afterwards/));
+  fireEvent.click(await screen.findByRole('button', { name: /OK/ }));
+  await settle(60);
+  assert.deepEqual(requests.find((r) => r.url === 'packageCredits:use').data, { appointmentId: '42', lineId: 'l1', purchaseId: 'p1' });
+  cleanup();
+
+  const covered = { ...summary, appointmentStatus: 'noShow', coveredCents: 7500, outstandingCents: 6400, credits: [{ ...summary.credits[0], covered: { useId: 'u1', purchaseId: 'p1', name: 'Facial package of 3' }, options: [] }] };
+  const second = await mount({ summary: covered, onAction: () => ({}) });
+  assert.ok(screen.getByText('Covered by package credits'));
+  assert.ok(screen.getByText('Covered by Facial package of 3'));
+  assert.ok(screen.getByText(/No-show: the package credit stays used/));
+  fireEvent.click(screen.getByRole('button', { name: 'Give credit back' }));
+  await settle();
+  const dialog = screen.getByRole('dialog');
+  assert.equal(within(dialog).getByLabelText('Reason for giving the credit back').value, 'No-show: not charged');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Give credit back' }));
+  await settle(60);
+  assert.deepEqual(second.requests.find((r) => r.url === 'packageCredits:giveBack').data, { useId: 'u1', reason: 'No-show: not charged' });
+});
+
 test('a cancelled appointment offers no payment actions and flags a paid amount for review', async () => {
   await mount({ summary: { ...BASE, appointmentStatus: 'cancelled', outstandingCents: 0 } });
   assert.equal(screen.queryByRole('button', { name: 'Record payment' }), null);

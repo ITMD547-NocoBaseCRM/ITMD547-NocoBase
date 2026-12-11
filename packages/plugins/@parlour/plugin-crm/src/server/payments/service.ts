@@ -7,6 +7,7 @@ import { formatCents, fromCents, toCents } from './money';
 import { PaymentSettings, bookingOptions, readPaymentSettings, validateSettings } from './policy';
 import { PaymentProvider, ProviderCheckoutState, StripeProvider, loadStripeSdk } from './provider';
 import { MEMBERSHIP_PURPOSE, MembershipBilling } from './memberships';
+import { PACKAGE_PURPOSE, PackageCredits } from './packages';
 import { ReportQueryError, filterRows, pageOf, parseReportQuery, toReportRow, totalsOf } from './report';
 import { canMoveAttempt, checkoutOutcome, refundOutcome, summarize } from './status';
 
@@ -43,6 +44,7 @@ export class PaymentService {
   private providerInstance: PaymentProvider | null | undefined;
   private sweeping = false;
   private membershipBilling?: MembershipBilling;
+  private packageCredits?: PackageCredits;
 
   constructor(private readonly app: Application) {}
 
@@ -64,6 +66,14 @@ export class PaymentService {
       this.membershipBilling = new MembershipBilling(this.app, this as any, { desk: DESK_ROLES, finance: FINANCE_ROLES }, (code, message, status) => new PaymentError(code, message, status));
     }
     return this.membershipBilling;
+  }
+
+  /** Package credits (see packages.ts). */
+  get packages(): PackageCredits {
+    if (!this.packageCredits) {
+      this.packageCredits = new PackageCredits(this.app, this as any, { desk: DESK_ROLES, finance: FINANCE_ROLES }, (code, message, status) => new PaymentError(code, message, status));
+    }
+    return this.packageCredits;
   }
 
   // ------------------------------------------------------------------ configuration
@@ -132,8 +142,10 @@ export class PaymentService {
     // Completed refunds the customer no longer owes lower the amount due (see paymentRefunds.stillOwed).
     const waived = (await this.repo('paymentRefunds').find({ filter: { appointmentId, status: 'succeeded', stillOwed: false }, transaction })).map(plain);
     const waivedCents = waived.reduce((s: number, r: any) => s + Number(r.amountCents || 0), 0);
+    const coveredCents = await this.packages.coveredCents(appointmentId, transaction);
     const summary = summarize({
       waivedCents,
+      coveredCents,
       totalCents: totalCents ?? 0,
       rows: rows.map((r: any) => ({ status: r.status, amountCents: cents(r.amount) })),
       pendingCents,
@@ -293,6 +305,7 @@ export class PaymentService {
       await this.notifyFinance(`mismatch:${attempt0.id}`, 'Payment needs review', `A Stripe payment for appointment #${attempt0.appointmentId} did not match what was expected (${mismatch}). It was not recorded automatically. Check it in Stripe and on the Payments page.`);
       return { recorded: false, reason: `mismatch_${mismatch}` };
     }
+    if (attempt0.purpose === PACKAGE_PURPOSE) return this.packages.onCheckoutPaid(state, attempt0);
 
     const transaction = await this.db.sequelize.transaction();
     transaction.__bwAppointmentChange = { source: 'online_payment', actorLabel: 'Online payment', reason: 'Paid online' };
@@ -407,6 +420,7 @@ export class PaymentService {
       await this.refreshAppointmentStatus(attempt.appointmentId, transaction);
       await this.audit(`attempt_${status}`, null, { attemptId: attempt.id, appointmentId: attempt.appointmentId }, { reason, releasedHold: !!released }, transaction);
       await transaction.commit();
+      if (attempt.purpose === PACKAGE_PURPOSE) await this.packages.onAttemptReleased(attempt);
     } catch (error) {
       await transaction.rollback();
       throw error;
@@ -532,6 +546,8 @@ export class PaymentService {
     const settings = await this.settings();
     const finance = this.actor(ctx).roles.some((r) => FINANCE_ROLES.includes(r));
     const refundRows = (await this.repo('paymentRefunds').find({ filter: { appointmentId }, sort: ['-createdAt'] })).map(plain);
+    const lines = (await this.repo('appointmentServices').find({ filter: { appointmentId }, fields: ['id', 'serviceId', 'priceAtBooking'] })).map(plain);
+    const credits = await this.packages.appointmentCredits(data.appointment, lines);
     return {
       appointmentId: String(appointmentId), appointmentStatus: data.appointment.status, totalKnown: data.totalKnown, currency: settings.currency, ...data.summary,
       payments: data.rows.map((r: any) => ({
@@ -539,6 +555,7 @@ export class PaymentService {
         paidAt: r.paymentDate || r.createdAt, reference: r.transactionReference || null, receiptUrl: r.receiptUrl || null, card: r.cardLast4 ? `${r.cardBrand || 'card'} •••• ${r.cardLast4}` : null,
       })),
       refunds: refundRows.map((r: any) => ({ id: String(r.id), paymentId: String(r.paymentId), amountCents: Number(r.amountCents), status: r.status, reason: r.reason, stillOwed: r.stillOwed !== false, requestedBy: r.requestedByLabel, at: r.createdAt })),
+      credits,
       openLinks: data.openAttempts.filter((a: any) => a.source === 'payment_link').map((a: any) => ({ id: String(a.id), amountCents: Number(a.amountCents), expiresAt: a.expiresAt, url: a.checkoutUrl })),
       actions: {
         cash: settings.cashEnabled, link: settings.paymentLinksEnabled && settings.onlinePaymentsEnabled && this.onlineAvailable(), refund: finance,
@@ -640,8 +657,8 @@ export class PaymentService {
     this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can refund payments.');
     const reason = String(input?.reason || '').trim().slice(0, 500);
     if (!reason) throw new PaymentError('reason', 'Enter the reason for the refund.', 422);
-    if (typeof input?.stillOwed !== 'boolean') throw new PaymentError('still_owed', 'Choose whether the customer still owes the refunded amount.', 422);
-    const stillOwed: boolean = input.stillOwed;
+    const stillOwedGiven = typeof input?.stillOwed === 'boolean';
+    let stillOwed: boolean = stillOwedGiven ? input.stillOwed : true;
     if (!KEY_RE.test(String(input?.idempotencyKey || ''))) throw new PaymentError('request', 'Please reload and try again.', 400);
     let amountCents: number;
     try {
@@ -659,6 +676,9 @@ export class PaymentService {
     try {
       payment = plain(await this.model('payments').findOne({ where: { id: input.paymentId }, lock: transaction.LOCK.UPDATE, transaction }));
       if (!payment || payment.status !== 'paid' || cents(payment.amount) <= 0) throw new PaymentError('not_refundable', 'Only a received payment can be refunded.', 409);
+      // "Still owed?" is about an appointment's balance; payments without an appointment (packages, memberships) skip it.
+      if (payment.appointmentId && !stillOwedGiven) throw new PaymentError('still_owed', 'Choose whether the customer still owes the refunded amount.', 422);
+      if (!payment.appointmentId) stillOwed = true;
       if (payment.paymentProvider === 'stripe' && input?.confirmedManual === true) throw new PaymentError('request', 'Stripe payments are refunded through Stripe.', 400);
       const previous = (await this.repo('paymentRefunds').find({ filter: { paymentId: payment.id, status: { $in: ['pending', 'succeeded'] } }, transaction })).map(plain);
       const already = previous.reduce((s: number, r: any) => s + Number(r.amountCents || 0), 0);
@@ -724,6 +744,7 @@ export class PaymentService {
   /** A confirmed refund: write the negative 'refunded' payments row once and refresh the appointment. */
   private async completeRefund(refundId: any, providerRefundId: string | null) {
     const transaction = await this.db.sequelize.transaction();
+    let packagePurchaseId: any = null;
     try {
       const refund = plain(await this.model('paymentRefunds').findOne({ where: { id: refundId }, lock: transaction.LOCK.UPDATE, transaction }));
       if (!refund || refund.status === 'succeeded') {
@@ -737,13 +758,17 @@ export class PaymentService {
           status: 'refunded', paymentDate: new Date(), paymentMethod: original?.paymentMethod || null, paymentType: 'refund',
           paymentProvider: refund.provider === 'stripe' ? 'stripe' : 'manual', providerRefundId, refundOfPaymentId: refund.paymentId,
           transactionReference: providerRefundId, notes: `Refund: ${refund.reason}`,
+          customerMembershipId: original?.customerMembershipId ?? null, packagePurchaseId: original?.packagePurchaseId ?? null,
         },
         transaction,
       });
+      packagePurchaseId = original?.packagePurchaseId ?? null;
       await this.model('paymentRefunds').update({ status: 'succeeded', completedAt: new Date(), refundPaymentId: row.get('id') }, { where: { id: refund.id }, transaction });
       await this.refreshAppointmentStatus(refund.appointmentId, transaction);
       await this.audit('refund_completed', null, { paymentId: refund.paymentId, appointmentId: refund.appointmentId, refundId: refund.id }, { amountCents: Number(refund.amountCents) }, transaction);
       await transaction.commit();
+      // Owner rule: once a package's payment is refunded (any amount), its unused credits are removed.
+      if (packagePurchaseId) await this.packages.onPackageRefunded(packagePurchaseId);
     } catch (error: any) {
       await transaction.rollback();
       if (error?.name === 'SequelizeUniqueConstraintError') return; // recorded by a concurrent event
@@ -755,6 +780,7 @@ export class PaymentService {
 
   /** Called when an appointment is cancelled: stop open checkouts; paid money goes to management review. */
   async onAppointmentCancelled(appointmentId: any, by: string) {
+    await this.packages.onAppointmentCancelled(appointmentId).catch((error: any) => this.app.logger.warn('payments: could not give package credits back', { appointmentId, error: error?.message }));
     const open = (await this.repo('paymentAttempts').find({ filter: { appointmentId, status: { $in: ['created', 'open'] } } })).map(plain);
     for (const a of open) await this.cancelAttempt(a, `appointment cancelled (${by})`).catch(() => undefined);
     const { summary } = await this.appointmentSummary(appointmentId);
@@ -811,6 +837,7 @@ export class PaymentService {
         limit: 10,
       })).map(plain);
       for (const p of noFee) await this.enrichPayment(p.id, p.providerPaymentIntentId).catch(() => undefined);
+      await this.packages.expireDue().catch(() => undefined);
     } finally {
       this.sweeping = false;
     }

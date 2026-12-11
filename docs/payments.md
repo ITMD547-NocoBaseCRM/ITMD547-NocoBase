@@ -230,6 +230,16 @@ Stripe retries, and the membership is cancelled after the last failed retry; mem
 - **Not built**: a public sign-up page, proration on plan changes (change = cancel + new link), pausing collection
   on request, membership benefits usage tracking.
 
+### Package credits (`payments/packages.ts`)
+
+- **Setup (Admin or Manager):** Settings → Payment Settings → Packages. Each package service (`services.isPackage`) gets the services its credits can be used for (`packageCreditServiceIds`) and an optional validity in months (`packageValidityMonths`, 1–120; empty = no expiry). A package without services cannot be sold. No services or expiries were chosen for the owner: the existing packages start "Not set up".
+- **Selling (desk; Admin, Manager, Receptionist):** customer profile → **Packages** panel. *Cash received* needs the money-received confirmation and an idempotency key (a double click records one sale). *Send payment link* creates a pending purchase and a Stripe Checkout link (`paymentAttempts.purpose = package_purchase`); the purchase becomes active only from the verified webhook / sweep, with the amount checked against the server price. Each sale writes one `payments` row (`paymentType = package`, `packagePurchaseId`), so revenue is counted once, at sale.
+- **Using a credit:** appointment drawer → Payments → *Package credits*. A credit can cover a booked line whose service is one of the package's services, while the purchase is active, unexpired and has credits left. A covered line is shown as "Covered by package credits" and is not owed (`coveredCents`); no second revenue row is written. One active use per line (unique index `package_credit_uses_line_uq`).
+- **Giving a credit back** needs a reason. Cancelling an appointment gives its credits back automatically. **No-shows:** the credit stays used unless the staff member gives it back (owner decision: staff choose each time).
+- **Refund of a package sale:** management decides the amount; the remaining credits are removed when the refund completes (`onPackageRefunded`). The "still owed?" question applies only to appointment payments.
+- **Expiry:** the sweep marks purchases past `expiresAt` as expired; their unused credits cannot be used.
+- Staff get 403 on every `packageCredits:*` action; only Admin and Manager can change the setup.
+
 ### Refunds (`paymentAdmin:refund`, Admin and Manager only)
 
 - **Rules:** a reason is required, plus a submission key. At most the payment's remaining refundable amount, counting
@@ -392,9 +402,16 @@ All online appointment payment flows have now been executed live in Stripe test 
   is read right after the payment and Stripe may not have the balance transaction yet. Since the membership work, the
   backup check retries missing fees every minute for a week.
 
+### Package credits (December 11, 2026)
+
+- Server tests (container copy of the payment code, vitest): 63/63, including 6 package tests in `service.test.ts` and `packages.test.ts`. Panel tests: `test:packages-panel` 6/6, `appointment-payments` 11/11 (container; device test runs time out).
+- Live: on restart the server created `packagePurchases`, `packageCreditUses`, `paymentAttempts.packagePurchaseId`, `payments.packagePurchaseId`, `services.packageCreditServiceIds`, `services.packageValidityMonths`.
+- Live role checks: Receptionist summary 200, setup change 403, selling a package that is not set up 422; Staff 403 on summary, sell and setup.
+- Packages panel placed in the Customer Profile drawer (block `at7ihtjk3xq`) and shows "No package is ready to sell yet"; the 5 appointment payment blocks run panel v3.
+- Not yet run live: a sale, using / giving back a credit and a package refund, because no package has its services chosen yet.
+
 ## 9. Not built yet (next phases)
 
-- Package credits.
 - Customer Portal.
 - Stripe Terminal (no hardware; simulated readers in test mode).
 - Revenue statistics breakdown, dispute table, scheduled reconciliation of fees and payouts.

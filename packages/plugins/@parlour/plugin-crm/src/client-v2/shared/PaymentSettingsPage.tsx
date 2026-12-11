@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Descriptions, Input, InputNumber, Radio, Space, Spin, Switch, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Descriptions, Input, InputNumber, Radio, Select, Space, Spin, Switch, Table, Tag, Typography, message } from 'antd';
 import React, { useEffect, useState } from 'react';
 
 /**
@@ -117,7 +117,128 @@ export function PaymentSettingsPage({ api }: { api: Api }) {
           <Typography.Text type="secondary">In-person card readers (Stripe Terminal) are not set up{p.terminal ? '' : ': no Terminal location is configured'}.</Typography.Text>
         </Space>
       </Card>
+
+      <PackagesCard api={api} />
     </Space>
+  );
+}
+
+type PackageRow = { id: string; name: string; priceCents: number; sessions: number; active: boolean; validityMonths: number | null; creditServiceIds: string[]; sellable: boolean; problems: string[] };
+type ServiceOption = { id: string; name: string; priceCents: number | null };
+
+/**
+ * Package setup (Admin / Manager): which services a package's credits can be used for, and how long credits stay
+ * valid. A package can't be sold until its services are chosen. Prices and sessions come from the package itself.
+ */
+function PackagesCard({ api }: { api: Api }) {
+  const [data, setData] = useState<{ packages: PackageRow[]; services: ServiceOption[] } | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, { creditServiceIds: string[]; validityMonths: number | null }>>({});
+  const [saving, setSaving] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const call = async (action: string, values?: any) => (await api.request({ url: `packageCredits:${action}`, method: 'post', data: values || {}, skipNotify: true }))?.data?.data;
+
+  const load = async () => {
+    try {
+      setData(await call('setup'));
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  if (error) return <Alert type="error" showIcon message="Packages could not be loaded" description={error} />;
+  if (!data) return <Spin />;
+  const draft = (r: PackageRow) => drafts[r.id] || { creditServiceIds: r.creditServiceIds, validityMonths: r.validityMonths };
+  const changed = (r: PackageRow) => !!drafts[r.id] && (JSON.stringify(drafts[r.id].creditServiceIds) !== JSON.stringify(r.creditServiceIds) || drafts[r.id].validityMonths !== r.validityMonths);
+  const save = async (r: PackageRow) => {
+    setSaving(r.id);
+    try {
+      const d = draft(r);
+      setData(await call('updateSetup', { packageId: r.id, creditServiceIds: d.creditServiceIds, validityMonths: d.validityMonths }));
+      setDrafts((x) => {
+        const { [r.id]: _, ...rest } = x;
+        return rest;
+      });
+      message.success(`${r.name} saved.`);
+    } catch (e) {
+      message.error(errText(e));
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  return (
+    <Card size="small" title="Packages">
+      <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+        For each package, choose the services its credits can be used for and how long credits stay valid after purchase (empty = never). A package can be sold
+        once its services are chosen. Price and number of sessions come from the package in Services.
+      </Typography.Paragraph>
+      <Table<PackageRow>
+        rowKey="id"
+        size="small"
+        pagination={false}
+        dataSource={data.packages}
+        columns={[
+          {
+            title: 'Package',
+            key: 'name',
+            render: (_, r) => (
+              <Space direction="vertical" size={0}>
+                <span>{r.name}{!r.active ? <Tag style={{ marginLeft: 6 }}>Inactive</Tag> : null}</span>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>${(r.priceCents / 100).toFixed(2)} · {r.sessions} sessions</Typography.Text>
+              </Space>
+            ),
+          },
+          {
+            title: 'Credits can be used for',
+            key: 'services',
+            render: (_, r) => (
+              <Select
+                mode="multiple"
+                showSearch
+                optionFilterProp="label"
+                placeholder="Choose services"
+                style={{ minWidth: 280, width: '100%' }}
+                aria-label={`Services for ${r.name}`}
+                value={draft(r).creditServiceIds}
+                onChange={(v) => setDrafts((x) => ({ ...x, [r.id]: { ...draft(r), creditServiceIds: v } }))}
+                options={data.services.map((s) => ({ value: s.id, label: s.priceCents === null ? s.name : `${s.name} ($${(s.priceCents / 100).toFixed(2)})` }))}
+              />
+            ),
+          },
+          {
+            title: 'Valid for',
+            key: 'validity',
+            width: 160,
+            render: (_, r) => (
+              <InputNumber
+                min={1}
+                max={120}
+                precision={0}
+                placeholder="Never"
+                addonAfter="months"
+                aria-label={`Validity for ${r.name}`}
+                value={draft(r).validityMonths}
+                onChange={(v) => setDrafts((x) => ({ ...x, [r.id]: { ...draft(r), validityMonths: v === null || v === undefined ? null : Number(v) } }))}
+              />
+            ),
+          },
+          {
+            title: '',
+            key: 'save',
+            width: 150,
+            render: (_, r) => (
+              <Space>
+                <Button type="primary" size="small" disabled={!changed(r) || !draft(r).creditServiceIds.length} loading={saving === r.id} onClick={() => save(r)}>Save</Button>
+                {r.sellable ? <Tag color="green">Ready</Tag> : <Tag color="orange">Not set up</Tag>}
+              </Space>
+            ),
+          },
+        ]}
+      />
+    </Card>
   );
 }
 

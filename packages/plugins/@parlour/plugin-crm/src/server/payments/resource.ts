@@ -111,6 +111,20 @@ export function registerPayments(app: Application, service: () => PaymentService
   });
   app.acl.allow('membershipBilling', ['summary', 'createLink', 'cancel', 'resume'], 'loggedIn');
 
+  // Package credits (customer profile, appointment panel, Payment Settings). Roles are checked in the service.
+  app.resourceManager.define({
+    name: 'packageCredits',
+    actions: {
+      summary: run((ctx) => s().packages.customerSummary(ctx, values(ctx).customerId)),
+      sell: run((ctx) => s().packages.sell(ctx, values(ctx))),
+      use: run((ctx) => s().packages.useCredit(ctx, values(ctx))),
+      giveBack: run((ctx) => s().packages.returnCredit(ctx, values(ctx))),
+      setup: run((ctx) => s().packages.adminList(ctx)),
+      updateSetup: run((ctx) => s().packages.adminUpdate(ctx, values(ctx))),
+    },
+  });
+  app.acl.allow('packageCredits', ['summary', 'sell', 'use', 'giveBack', 'setup', 'updateSetup'], 'loggedIn');
+
   // Internal payment tables: never through the generic collection API (attempts hold checkout links, events and
   // audit rows are internal). Admin / Manager see their content through the actions above.
   app.acl.use(

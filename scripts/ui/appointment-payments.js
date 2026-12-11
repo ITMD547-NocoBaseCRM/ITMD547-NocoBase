@@ -1,8 +1,9 @@
-// BW-PAYMENTS appointment-panel v2 – Payments at the front desk, shown in the Appointment details drawer.
+// BW-PAYMENTS appointment-panel v3 – Payments at the front desk, shown in the Appointment details drawer.
 //
 // Runs in NocoBase's JS block runtime. Everything goes through the @parlour/plugin-crm payment resources:
 //   appointmentPayments:summary / recordManual / createLink – Receptionist, Manager, Admin
 //   paymentAdmin:refund                                      – Manager, Admin
+//   packageCredits:use / giveBack                            – Receptionist, Manager, Admin (package credits)
 // The server checks the role on every call and computes every amount: the panel never decides what is owed, and
 // it never shows card numbers (only the brand and last four digits Stripe reports). For roles the server refuses
 // (Staff) the summary request fails with 401/403 and the panel renders nothing.
@@ -248,11 +249,50 @@ function LinkDialog({ link, onClose }) {
   );
 }
 
+function CreditsSection({ d, busy, onUse, onGiveBack }) {
+  const lines = (d.credits || []).filter((c) => c.covered || (c.options && c.options.length));
+  if (!lines.length) return null;
+  const cancelled = d.appointmentStatus === 'cancelled';
+  return h(
+    'div',
+    { role: 'group', 'aria-label': 'Package credits', style: { marginTop: 12, padding: '8px 10px', background: '#fafafa', borderRadius: 6 } },
+    h(Typography.Text, { strong: true }, 'Package credits'),
+    d.appointmentStatus === 'noShow' && lines.some((c) => c.covered)
+      ? h(Alert, { type: 'warning', showIcon: true, style: { margin: '6px 0' }, message: 'No-show: the package credit stays used unless you give it back.' })
+      : null,
+    lines.map((c) =>
+      h(
+        'div',
+        { key: c.lineId, style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '4px 0' } },
+        h(Typography.Text, null, `${c.serviceName} (${money(c.priceCents)})`),
+        c.covered
+          ? h(
+              Space,
+              { size: 4 },
+              h(Tag, { color: 'green' }, `Covered by ${c.covered.name}`),
+              h(Button, { size: 'small', type: 'link', loading: busy === `back-${c.covered.useId}`, onClick: () => onGiveBack(c) }, 'Give credit back'),
+            )
+          : cancelled
+            ? null
+            : c.options.map((o) =>
+                h(
+                  Popconfirm,
+                  { key: o.purchaseId, title: `Use a ${o.name} credit?`, description: `Covers ${c.serviceName} on this appointment. ${o.remaining - 1} credit${o.remaining - 1 === 1 ? '' : 's'} left afterwards.`, onConfirm: () => onUse(c, o) },
+                  h(Button, { size: 'small', loading: busy === `use-${c.lineId}` }, `Use ${o.name} credit (${o.remaining} left)`),
+                ),
+              ),
+      ),
+    ),
+  );
+}
+
 function Panel({ appointmentId }) {
   const [state, setState] = useState({ loading: true, data: null, error: null, hidden: false });
   const [dialog, setDialog] = useState(null); // 'cash' | { refund: payment }
   const [link, setLink] = useState(null);
   const [busy, setBusy] = useState('');
+  const [giveBack, setGiveBack] = useState(null);
+  const [giveReason, setGiveReason] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -277,6 +317,22 @@ function Panel({ appointmentId }) {
       setLink(res?.data?.data || null);
     } catch (e) {
       message.error(errText(e));
+    } finally {
+      setBusy('');
+      load();
+    }
+  };
+
+  const creditAct = async (key, action, data, okText) => {
+    if (busy) return;
+    setBusy(key);
+    try {
+      await ctx.api.request({ url: `packageCredits:${action}`, method: 'post', data, skipNotify: true });
+      message.success(okText);
+      return true;
+    } catch (e) {
+      message.error(errText(e));
+      return false;
     } finally {
       setBusy('');
       load();
@@ -308,6 +364,7 @@ function Panel({ appointmentId }) {
     h(Row, { label: 'Appointment total', value: d.totalKnown ? money(d.totalCents) : 'Price not set' }),
     h(Row, { label: 'Paid', value: money(d.paidCents) }),
     d.refundedCents ? h(Row, { label: 'Refunded', value: `−${money(d.refundedCents)}` }) : null,
+    d.coveredCents ? h(Row, { label: 'Covered by package credits', value: `−${money(d.coveredCents)}` }) : null,
     d.waivedCents ? h(Row, { label: 'Price lowered by refunds', value: `−${money(d.waivedCents)}` }) : null,
     d.pendingCents ? h(Row, { label: 'In progress (not yet confirmed)', value: money(d.pendingCents) }) : null,
     d.totalKnown ? h(Row, { label: 'Outstanding', value: money(d.outstandingCents), strong: true }) : null,
@@ -384,8 +441,40 @@ function Panel({ appointmentId }) {
     ...notes,
     buttons.length ? h(Space, { wrap: true, style: { marginTop: 10 } }, ...buttons) : null,
     openLinks,
+    h(CreditsSection, {
+      d,
+      busy,
+      onUse: (c, o) => creditAct(`use-${c.lineId}`, 'use', { appointmentId: d.appointmentId, lineId: c.lineId, purchaseId: o.purchaseId }, `${c.serviceName} is covered by the package.`),
+      onGiveBack: (c) => {
+        setGiveReason(d.appointmentStatus === 'noShow' ? 'No-show: not charged' : '');
+        setGiveBack(c);
+      },
+    }),
     paymentRows,
     refundRows,
+    h(
+      Modal,
+      {
+        open: !!giveBack,
+        title: 'Give the package credit back?',
+        onCancel: () => setGiveBack(null),
+        destroyOnClose: true,
+        okText: 'Give credit back',
+        okButtonProps: { disabled: !giveReason.trim(), loading: !!giveBack && busy === `back-${giveBack.covered.useId}` },
+        onOk: async () => {
+          const ok = await creditAct(`back-${giveBack.covered.useId}`, 'giveBack', { useId: giveBack.covered.useId, reason: giveReason.trim() }, 'The credit is back on the package.');
+          if (ok) setGiveBack(null);
+        },
+      },
+      giveBack
+        ? h(
+            Space,
+            { direction: 'vertical', style: { width: '100%' } },
+            h(Typography.Text, null, `${giveBack.serviceName} will no longer be covered by ${giveBack.covered.name}; the appointment owes it again.`),
+            h('label', null, h(Typography.Text, null, 'Reason (required)'), h(Input, { value: giveReason, maxLength: 300, 'aria-label': 'Reason for giving the credit back', onChange: (e) => setGiveReason(e.target.value) })),
+          )
+        : null,
+    ),
     h(CashDialog, { open: dialog === 'cash', summary: d, onClose: () => setDialog(null), onDone: () => { setDialog(null); load(); } }),
     h(RefundDialog, { payment: dialog && dialog.refund ? dialog.refund : null, refundable: dialog && dialog.refund ? dialog.refundable : 0, onClose: () => setDialog(null), onDone: () => { setDialog(null); load(); } }),
     h(LinkDialog, { link, onClose: () => setLink(null) }),

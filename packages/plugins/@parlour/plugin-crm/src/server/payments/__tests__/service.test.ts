@@ -411,6 +411,135 @@ describe('memberships on Stripe Billing', () => {
   });
 });
 
+describe('package credits', () => {
+  const PKG = 900, FACIAL = 21, WAX = 22;
+  const seed = () => {
+    tables.customers = [{ id: 7, firstName: 'Pay', lastName: 'Test', email: 'pay@example.com' }];
+    tables.services = [
+      { id: PKG, name: 'Facial package of 3', serviceType: 'package', packagePrice: '240.00', packageSessions: 3, active: true, packageCreditServiceIds: null, packageValidityMonths: null },
+      { id: FACIAL, name: 'Facial', serviceType: 'service', price: 75, active: true },
+      { id: WAX, name: 'Wax', serviceType: 'service', price: 45, active: true },
+    ];
+    tables.appointmentServices = [{ id: 1, appointmentId: 1, serviceId: FACIAL, priceAtBooking: 75 }, { id: 2, appointmentId: 1, serviceId: WAX, priceAtBooking: 45 }];
+    tables.packagePurchases = [];
+    tables.packageCreditUses = [];
+    tables.paymentAttempts = [];
+  };
+  const setup = async (svc: any, months: any = 12) => svc.packages.adminUpdate(deskCtx('manager'), { packageId: PKG, creditServiceIds: [String(FACIAL)], validityMonths: months });
+  const sellCash = (svc: any, key = 'pkgcashkey000001') => svc.packages.sell(deskCtx('receptionist'), { customerId: 7, packageId: PKG, method: 'cash', confirmed: true, idempotencyKey: key });
+
+  it('Admin / Manager set which services a package covers and its validity; it cannot be sold before', async () => {
+    const { svc } = makeService();
+    seed();
+    await expect(svc.packages.adminList(deskCtx('receptionist'))).rejects.toMatchObject({ status: 403 });
+    await expect(sellCash(svc)).rejects.toMatchObject({ code: 'package' });
+    await expect(svc.packages.adminUpdate(deskCtx('admin'), { packageId: PKG, creditServiceIds: [], validityMonths: 12 })).rejects.toMatchObject({ code: 'services' });
+    await expect(svc.packages.adminUpdate(deskCtx('admin'), { packageId: PKG, creditServiceIds: [String(PKG)] })).rejects.toMatchObject({ code: 'services' });
+    await expect(svc.packages.adminUpdate(deskCtx('admin'), { packageId: PKG, creditServiceIds: [String(FACIAL)], validityMonths: 0 })).rejects.toMatchObject({ code: 'validity' });
+    const list = await setup(svc);
+    expect(list.packages[0]).toMatchObject({ name: 'Facial package of 3', priceCents: 24000, sessions: 3, validityMonths: 12, creditServices: ['Facial'], sellable: true });
+  });
+
+  it('a cash sale needs confirmation, records the payment once and adds the credits with their expiry', async () => {
+    const { svc } = makeService();
+    seed();
+    await setup(svc);
+    await expect(svc.packages.sell(deskCtx('receptionist'), { customerId: 7, packageId: PKG, method: 'cash', idempotencyKey: 'pkgcashkey000001' })).rejects.toMatchObject({ code: 'confirm' });
+    await expect(svc.packages.sell(deskCtx('staff'), { customerId: 7, packageId: PKG, method: 'cash', confirmed: true, idempotencyKey: 'pkgcashkey000001' })).rejects.toMatchObject({ status: 403 });
+    const r = await sellCash(svc);
+    const again = await sellCash(svc);
+    expect(again.duplicate).toBe(true);
+    const pays = tables.payments.filter((p: any) => p.paymentType === 'package');
+    expect(pays).toHaveLength(1);
+    expect(pays[0]).toMatchObject({ amount: 240, status: 'paid', paymentMethod: 'cash', customerId: 7, appointmentId: null });
+    const sum = await svc.packages.customerSummary(deskCtx('receptionist'), 7);
+    expect(sum.purchases[0]).toMatchObject({ id: r.purchaseId, state: 'active', sessions: 3, remaining: 3 });
+    const months = (new Date(sum.purchases[0].expiresAt).getTime() - Date.now()) / (30.4 * 86400000);
+    expect(Math.round(months)).toBe(12);
+  });
+
+  it('a credit covers its service line once; the appointment owes the rest; giving it back needs a reason', async () => {
+    const { svc } = makeService();
+    seed();
+    await setup(svc);
+    const { purchaseId } = await sellCash(svc);
+    let desk = await svc.deskSummary(deskCtx('receptionist'), 1);
+    expect(desk.credits.find((c: any) => c.lineId === '1').options[0]).toMatchObject({ purchaseId, remaining: 3 });
+    expect(desk.credits.find((c: any) => c.lineId === '2').options).toEqual([]); // wax is not covered
+    await expect(svc.packages.useCredit(deskCtx('receptionist'), { appointmentId: 1, lineId: 2, purchaseId })).rejects.toMatchObject({ code: 'package' });
+    const used = await svc.packages.useCredit(deskCtx('receptionist'), { appointmentId: 1, lineId: 1, purchaseId });
+    expect(used.remaining).toBe(2);
+    expect((await svc.packages.useCredit(deskCtx('receptionist'), { appointmentId: 1, lineId: 1, purchaseId })).duplicate).toBe(true);
+    desk = await svc.deskSummary(deskCtx('receptionist'), 1);
+    expect(desk).toMatchObject({ totalCents: 12000, coveredCents: 7500, outstandingCents: 4500 });
+    expect(desk.credits.find((c: any) => c.lineId === '1').covered).toMatchObject({ useId: used.useId });
+    await expect(svc.packages.returnCredit(deskCtx('receptionist'), { useId: used.useId })).rejects.toMatchObject({ code: 'reason' });
+    await svc.packages.returnCredit(deskCtx('receptionist'), { useId: used.useId, reason: 'No-show: not charged' });
+    desk = await svc.deskSummary(deskCtx('receptionist'), 1);
+    expect(desk).toMatchObject({ coveredCents: 0, outstandingCents: 12000 });
+    expect((await svc.packages.customerSummary(deskCtx('receptionist'), 7)).purchases[0].remaining).toBe(3);
+  });
+
+  it('a fully covered appointment is paid; cancelling it gives the credit back', async () => {
+    const { svc } = makeService();
+    seed();
+    tables.appointmentServices = [{ id: 1, appointmentId: 1, serviceId: FACIAL, priceAtBooking: 75 }];
+    await setup(svc);
+    const { purchaseId } = await sellCash(svc);
+    await svc.packages.useCredit(deskCtx('receptionist'), { appointmentId: 1, lineId: 1, purchaseId });
+    expect((await svc.appointmentSummary(1)).summary).toMatchObject({ outstandingCents: 0, paymentStatus: 'paid' });
+    await svc.onAppointmentCancelled(1, 'staff');
+    expect(tables.packageCreditUses[0]).toMatchObject({ status: 'returned', returnReason: 'Appointment cancelled' });
+  });
+
+  it('credits run out, expire, and are removed when the package payment is refunded (no still-owed question)', async () => {
+    const { svc } = makeService();
+    seed();
+    await setup(svc, null);
+    const { purchaseId } = await sellCash(svc);
+    tables.packagePurchases[0].sessionsTotal = 1;
+    await svc.packages.useCredit(deskCtx('receptionist'), { appointmentId: 1, lineId: 1, purchaseId });
+    tables.appointmentServices.push({ id: 3, appointmentId: 1, serviceId: FACIAL, priceAtBooking: 75 });
+    await expect(svc.packages.useCredit(deskCtx('receptionist'), { appointmentId: 1, lineId: 3, purchaseId })).rejects.toMatchObject({ code: 'package' });
+    tables.packagePurchases[0].sessionsTotal = 3;
+    tables.packagePurchases[0].expiresAt = new Date(Date.now() - 1000);
+    await expect(svc.packages.useCredit(deskCtx('receptionist'), { appointmentId: 1, lineId: 3, purchaseId })).rejects.toMatchObject({ code: 'package' });
+    tables.packagePurchases[0].expiresAt = null;
+    const pay = tables.payments.find((p: any) => p.paymentType === 'package');
+    await svc.refund(deskCtx('admin'), { paymentId: pay.id, amount: '100', reason: 'Moving away', confirmedManual: true, idempotencyKey: 'pkgrefundkey00001' });
+    expect(tables.packagePurchases[0].status).toBe('refunded');
+    const refundRow = tables.payments.find((p: any) => p.status === 'refunded');
+    expect(refundRow).toMatchObject({ amount: -100, packagePurchaseId: pay.packagePurchaseId });
+    const sum = await svc.packages.customerSummary(deskCtx('receptionist'), 7);
+    expect(sum.purchases[0]).toMatchObject({ state: 'refunded', remaining: 0 });
+    await expect(svc.packages.useCredit(deskCtx('receptionist'), { appointmentId: 1, lineId: 3, purchaseId })).rejects.toMatchObject({ code: 'package' });
+  });
+
+  it('a payment link sale adds the credits once Stripe confirms; an expired link cancels the pending purchase', async () => {
+    const { svc } = makeService();
+    seed();
+    await setup(svc);
+    stripe.createCheckoutSession.mockImplementation(async (req: any) => ({ id: `cs_p_${req.metadata.attemptId}`, url: `https://checkout.stripe.com/c/pay/cs_p_${req.metadata.attemptId}`, expiresAt: null }));
+    const link = await svc.packages.sell(deskCtx('receptionist'), { customerId: 7, packageId: PKG, method: 'link' });
+    expect(link).toMatchObject({ name: 'Facial package of 3', amountCents: 24000 });
+    const attempt = tables.paymentAttempts.find((a: any) => a.purpose === 'package_purchase');
+    expect(stripe.createCheckoutSession.mock.calls[0][0].metadata).toMatchObject({ purpose: 'package_purchase', purchaseId: link.purchaseId });
+    stripe.sessions[`cs_p_${attempt.id}`] = { id: `cs_p_${attempt.id}`, status: 'complete', paymentStatus: 'paid', mode: 'payment', amountTotal: 24000, currency: 'usd', paymentIntentId: 'pi_pkg', livemode: false, metadata: { attemptId: String(attempt.id), purpose: 'package_purchase' } };
+    await svc.handleWebhook(event('evt_p1', 'checkout.session.completed', { id: `cs_p_${attempt.id}` }), 'good');
+    await svc.handleWebhook(event('evt_p2', 'checkout.session.completed', { id: `cs_p_${attempt.id}` }), 'good');
+    const pays = tables.payments.filter((p: any) => p.paymentType === 'package');
+    expect(pays).toHaveLength(1);
+    expect(pays[0]).toMatchObject({ amount: 240, paymentMethod: 'onlineCard', paymentProvider: 'stripe', providerPaymentIntentId: 'pi_pkg' });
+    expect(tables.packagePurchases[0]).toMatchObject({ status: 'active' });
+
+    const link2 = await svc.packages.sell(deskCtx('receptionist'), { customerId: 7, packageId: PKG, method: 'link' });
+    const attempt2 = tables.paymentAttempts.filter((a: any) => a.purpose === 'package_purchase').pop();
+    await svc.releaseAttempt(attempt2.id, 'expired', 'link expired');
+    expect(tables.packagePurchases.find((p: any) => String(p.id) === link2.purchaseId).status).toBe('cancelled');
+    stripe.createCheckoutSession.mockReset();
+  });
+});
+
 describe('refunds', () => {
   const pay = () => tables.payments.push({ id: 50, appointmentId: 1, customerId: 7, amount: 120, status: 'paid', paymentProvider: 'stripe', providerPaymentIntentId: 'pi_1', currency: 'usd' });
 

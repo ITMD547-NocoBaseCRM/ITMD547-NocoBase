@@ -21,6 +21,7 @@ export type PaymentSummary = {
   refundedCents: number; // successful refunds (positive number)
   netCents: number; // paid − refunded
   waivedCents: number; // refunded amounts the customer no longer owes (refunds with stillOwed = false)
+  coveredCents: number; // appointment lines paid with package credits (not money; see packages.ts)
   outstandingCents: number; // max(0, total − waived − net) unless the appointment is cancelled (then 0)
   pendingCents: number; // open checkout attempts
   paymentStatus: AppointmentPaymentState;
@@ -32,24 +33,25 @@ export type PaymentSummary = {
  * - cancelled appointments owe nothing; a refund after cancellation does not create a new balance.
  * - waivedCents: succeeded refunds staff marked as no longer owed; they lower what is owed instead of reopening it.
  */
-export function summarize(input: { totalCents: number; rows: Array<{ status?: string; amountCents: number }>; pendingCents?: number; cancelled?: boolean; waivedCents?: number }): PaymentSummary {
+export function summarize(input: { totalCents: number; rows: Array<{ status?: string; amountCents: number }>; pendingCents?: number; cancelled?: boolean; waivedCents?: number; coveredCents?: number }): PaymentSummary {
   const paidCents = input.rows.filter((r) => r.status === 'paid').reduce((a, r) => a + Math.max(0, r.amountCents), 0);
   const refundedCents = input.rows.filter((r) => r.status === 'refunded').reduce((a, r) => a + Math.abs(r.amountCents), 0);
   const netCents = paidCents - refundedCents;
   const totalCents = Math.max(0, input.totalCents);
-  const waivedCents = Math.min(totalCents, Math.max(0, input.waivedCents || 0));
-  const dueCents = totalCents - waivedCents;
+  const coveredCents = Math.min(totalCents, Math.max(0, input.coveredCents || 0));
+  const waivedCents = Math.min(totalCents - coveredCents, Math.max(0, input.waivedCents || 0));
+  const dueCents = totalCents - coveredCents - waivedCents;
   const outstandingCents = input.cancelled ? 0 : Math.max(0, dueCents - netCents);
   const pendingCents = Math.max(0, input.pendingCents || 0);
   let paymentStatus: AppointmentPaymentState;
   if (refundedCents > 0 && netCents <= 0 && paidCents > 0) paymentStatus = 'refunded';
   else if (refundedCents > 0) paymentStatus = 'partially_refunded';
-  else if (totalCents === 0 && paidCents === 0) paymentStatus = 'not_required';
-  else if (netCents >= totalCents && totalCents > 0) paymentStatus = 'paid';
+  else if (dueCents === 0) paymentStatus = totalCents > 0 || paidCents > 0 ? 'paid' : 'not_required'; // e.g. fully covered by package credits
+  else if (netCents >= dueCents) paymentStatus = 'paid';
   else if (netCents > 0) paymentStatus = 'partially_paid';
   else if (pendingCents > 0) paymentStatus = 'pending';
   else paymentStatus = 'unpaid';
-  return { totalCents, paidCents, refundedCents, netCents, waivedCents, outstandingCents, pendingCents, paymentStatus };
+  return { totalCents, paidCents, refundedCents, netCents, waivedCents, coveredCents, outstandingCents, pendingCents, paymentStatus };
 }
 
 /** Stripe Checkout Session → our attempt status. Only `paid` (or `no_payment_required`) means money arrived. */

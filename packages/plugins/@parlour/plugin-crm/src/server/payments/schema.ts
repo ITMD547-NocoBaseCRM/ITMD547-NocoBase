@@ -9,7 +9,7 @@ import type { Application } from '@nocobase/server';
  * - Partial unique indexes stop the same Stripe payment or refund from being recorded twice.
  */
 
-export const PAYMENT_TABLES = ['paymentSettings', 'paymentAttempts', 'paymentRefunds', 'paymentWebhookEvents', 'paymentAuditEvents'];
+export const PAYMENT_TABLES = ['paymentSettings', 'paymentAttempts', 'paymentRefunds', 'paymentWebhookEvents', 'paymentAuditEvents', 'packagePurchases', 'packageCreditUses'];
 
 const str = (name: string, title: string) => ({ name, type: 'string', interface: 'input', uiSchema: { type: 'string', title, 'x-component': 'Input' } });
 const PAYMENT_FIELDS: any[] = [
@@ -29,6 +29,7 @@ const PAYMENT_FIELDS: any[] = [
   { name: 'paymentAttemptId', type: 'bigInt', interface: 'integer', uiSchema: { type: 'number', title: 'Payment attempt', 'x-component': 'InputNumber' } },
   { name: 'refundOfPaymentId', type: 'bigInt', interface: 'integer', uiSchema: { type: 'number', title: 'Refund of payment', 'x-component': 'InputNumber' } },
   str('idempotencyKey', 'Submission key'),
+  { name: 'packagePurchaseId', type: 'bigInt', interface: 'integer', uiSchema: { type: 'number', title: 'Package purchase', 'x-component': 'InputNumber' } },
 ];
 const APPOINTMENT_FIELDS: any[] = [
   {
@@ -55,6 +56,11 @@ const CUSTOMER_MEMBERSHIP_FIELDS: any[] = [
   { name: 'currentPeriodEnd', type: 'date', interface: 'datetime', uiSchema: { type: 'string', title: 'Paid until', 'x-component': 'DatePicker', 'x-component-props': { showTime: true } } },
   { name: 'cancelAtPeriodEnd', type: 'boolean', interface: 'checkbox', defaultValue: false, uiSchema: { type: 'boolean', title: 'Ends at period end', 'x-component': 'Checkbox' } },
   { name: 'lastPaymentFailedAt', type: 'date', interface: 'datetime', uiSchema: { type: 'string', title: 'Last failed payment', 'x-component': 'DatePicker', 'x-component-props': { showTime: true } } },
+];
+// Package setup (packages.ts), on the existing package services.
+const PACKAGE_SERVICE_FIELDS: any[] = [
+  { name: 'packageCreditServiceIds', type: 'json', interface: 'json', defaultValue: null, uiSchema: { type: 'array', title: 'Credits are for (services)', 'x-component': 'Input.JSON' } },
+  { name: 'packageValidityMonths', type: 'integer', interface: 'integer', uiSchema: { type: 'number', title: 'Valid for (months)', 'x-component': 'InputNumber' } },
 ];
 const MEMBERSHIP_PLAN_FIELDS: any[] = [str('providerProductId', 'Stripe product'), str('providerPriceId', 'Stripe price')];
 
@@ -158,4 +164,14 @@ export async function ensurePaymentSchema(app: Application) {
     }
   }
   if (db.getCollection('memberships')) await addMissingFields(app, 'memberships', MEMBERSHIP_PLAN_FIELDS);
+  if (db.getCollection('services')) await addMissingFields(app, 'services', PACKAGE_SERVICE_FIELDS);
+  const uses = db.getCollection('packageCreditUses');
+  if (uses) {
+    try {
+      // One active credit per appointment line.
+      await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS package_credit_uses_line_uq ON ${uses.quotedTableName()} ("appointmentServiceId") WHERE status = 'used'`);
+    } catch (error: any) {
+      app.logger.warn('payments: could not create the unique index on packageCreditUses', { error: error?.message });
+    }
+  }
 }
