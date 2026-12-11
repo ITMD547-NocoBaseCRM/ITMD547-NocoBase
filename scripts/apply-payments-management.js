@@ -1,5 +1,7 @@
 // Adds the "Payments overview" block (scripts/ui/payments-management.js) to the top of the Payments page, or
-// refreshes its code. The existing payments table on that page stays as it is, below the overview. Idempotent.
+// refreshes its code. Idempotent. Other blocks are left in place below it; on this installation the page's earlier
+// toolbar, row controls and raw payments table (with Add / Edit / Delete) were removed on 2026-12-10 so the overview
+// is the only view (backup: scripts/backups/payments-page-blocks.backup.json).
 //
 // Usage: yarn apply:payments-management [--check]
 //

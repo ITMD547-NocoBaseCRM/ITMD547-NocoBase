@@ -174,9 +174,12 @@ For Staff the server refuses the summary, and the panel renders nothing. Custome
 
 ### Payments overview (Payments page; Admin and Manager)
 
-`scripts/ui/payments-management.js`, placed at the top of the Payments page by `yarn apply:payments-management`
-(idempotent; `--check` writes nothing; the existing payments table stays below it); tests: `yarn
-test:payments-management`. Data: `paymentAdmin:report` (Admin / Manager only; logic in `payments/report.ts`).
+`scripts/ui/payments-management.js`, placed on the Payments page by `yarn apply:payments-management`
+(idempotent; `--check` writes nothing); tests: `yarn test:payments-management`. It is the page's only block: the
+earlier generic toolbar, row controls and raw payments table were removed on 2026-12-10 (they duplicated the overview
+and allowed adding, editing and deleting payment records without any balance or audit checks). Payments are recorded
+from the appointment's Payments panel (or by Stripe); the removed blocks are in
+`scripts/backups/payments-page-blocks.backup.json`. Data: `paymentAdmin:report` (Admin / Manager only; logic in `payments/report.ts`).
 - Date range (this month by default; today, this week, last month, last 30 days, custom; at most 400 days), payments
   and/or refunds, status, method, Stripe or recorded manually, and search by customer name, email, phone, payment
   reference, card last four, notes or id.
@@ -336,7 +339,7 @@ Observed, not yet changed:
   `partially_paid` with $112.00 outstanding, and the front desk can collect the rest (cash or payment link).
 
 All online appointment payment flows have now been executed live in Stripe test mode.
-- Payments overview (added to the Payments page, above the existing table): December showed received $242.00 (6),
+- Payments overview (on the Payments page; the old toolbar and table were then removed as duplicates): December showed received $242.00 (6),
   refunded $23.00 (4), net $219.00, fees $5.36, matching the test payments; 2026 showed 390 rows, 18 refunds (14 older
   refunded sample payments + 4 refunds), net $25,913.00; search "SAMPLE-1001" found the one sample payment;
   Receptionist and Staff get 403; an end date before the start date is refused (422). Tests: 45 server, 7 block.
