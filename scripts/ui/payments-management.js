@@ -1,4 +1,4 @@
-// BW-PAYMENTS management-page v1 – "Payments overview" on the Payments page (Admin and Manager).
+// BW-PAYMENTS management-page v2 – "Payments overview" on the Payments page (Admin and Manager).
 //
 // Runs in NocoBase's JS block runtime. All data comes from paymentAdmin:report (Admin / Manager only, checked on the
 // server), which computes every amount; refunds go through paymentAdmin:refund. Cards are shown only as brand and
@@ -6,7 +6,7 @@
 // pending and failed rows are listed but never counted as money.
 
 const { React } = ctx.libs;
-const { Alert, Button, Checkbox, Empty, Input, Modal, Radio, Select, Space, Spin, Table, Tag, Typography, message } = ctx.libs.antd;
+const { Alert, Button, Checkbox, Dropdown, Empty, Input, Modal, Radio, Select, Space, Spin, Table, Tag, Typography, message } = ctx.libs.antd;
 const { useCallback, useEffect, useRef, useState } = React;
 const h = React.createElement;
 
@@ -52,6 +52,56 @@ const PRESETS = [
   { value: 'last30', label: 'Last 30 days' },
   { value: 'custom', label: 'Custom dates' },
 ];
+
+// ------------------------------------------------------------------ visible columns (remembered per browser)
+const COLUMN_PREFS_KEY = 'bw.payments.overview.columns.v1';
+const COLUMN_CHOICES = [
+  { key: 'paidAt', label: 'Date' },
+  { key: 'customer', label: 'Customer', always: true },
+  { key: 'amount', label: 'Amount', always: true },
+  { key: 'status', label: 'Status' },
+  { key: 'method', label: 'Method' },
+  { key: 'provider', label: 'Provider' },
+  { key: 'reference', label: 'Reference' },
+  { key: 'actions', label: 'Receipt & refund' },
+];
+const readHidden = () => {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(COLUMN_PREFS_KEY) || '[]');
+    return Array.isArray(v) ? v.filter((k) => COLUMN_CHOICES.some((c) => c.key === k && !c.always)) : [];
+  } catch (e) {
+    return [];
+  }
+};
+const writeHidden = (hidden) => {
+  try {
+    window.localStorage.setItem(COLUMN_PREFS_KEY, JSON.stringify(hidden));
+  } catch (e) {
+    /* storage blocked: the choice lasts until the page is reloaded */
+  }
+};
+
+function ColumnsMenu({ hidden, onChange }) {
+  const [open, setOpen] = useState(false);
+  const toggle = (key, visible) => onChange(visible ? hidden.filter((k) => k !== key) : [...hidden, key]);
+  const panel = h(
+    'div',
+    { role: 'group', 'aria-label': 'Visible columns', style: { background: '#fff', padding: '8px 12px', borderRadius: 8, boxShadow: '0 6px 16px rgba(0,0,0,0.12)', minWidth: 200 } },
+    COLUMN_CHOICES.map((c) =>
+      h(
+        'div',
+        { key: c.key, style: { padding: '3px 0' } },
+        h(Checkbox, { checked: c.always || !hidden.includes(c.key), disabled: !!c.always, onChange: (e) => toggle(c.key, e.target.checked) }, c.always ? `${c.label} (always)` : c.label),
+      ),
+    ),
+    hidden.length ? h(Button, { type: 'link', size: 'small', style: { padding: 0, marginTop: 4 }, onClick: () => onChange([]) }, 'Show all columns') : null,
+  );
+  return h(
+    Dropdown,
+    { open, onOpenChange: setOpen, trigger: ['click'], dropdownRender: () => panel, placement: 'bottomRight' },
+    h(Button, { 'aria-haspopup': 'true', 'aria-expanded': open }, hidden.length ? `Columns (${COLUMN_CHOICES.length - hidden.length}/${COLUMN_CHOICES.length})` : 'Columns'),
+  );
+}
 
 // ------------------------------------------------------------------ CSV
 // Text cells that start with = + - @ (or a tab / carriage return) are prefixed with ' so spreadsheet apps don't run
@@ -194,7 +244,12 @@ function PaymentsOverview() {
   const [state, setState] = useState({ loading: true, data: null, error: null, denied: false });
   const [refundRow, setRefundRow] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const [hiddenColumns, setHiddenColumns] = useState(readHidden);
   const dlRef = useRef(null);
+  const changeColumns = (next) => {
+    setHiddenColumns(next);
+    writeHidden(next);
+  };
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -273,26 +328,54 @@ function PaymentsOverview() {
     setPage(1);
   };
 
-  const filters = h(
-    Space,
-    { wrap: true, size: [8, 8], style: { marginBottom: 12 } },
-    h(Select, { value: preset, options: PRESETS, style: { width: 150 }, 'aria-label': 'Date range', onChange: filterChanged(setPreset) }),
-    preset === 'custom'
-      ? h(
-          Space,
-          { size: 4 },
-          h(Input, { type: 'date', value: customFrom, 'aria-label': 'From date', style: { width: 150 }, onChange: (e) => filterChanged(setCustomFrom)(e.target.value) }),
-          h('span', null, '–'),
-          h(Input, { type: 'date', value: customTo, 'aria-label': 'To date', style: { width: 150 }, onChange: (e) => filterChanged(setCustomTo)(e.target.value) }),
-        )
-      : null,
-    h(Select, { value: kind, style: { width: 150 }, 'aria-label': 'Payments or refunds', onChange: filterChanged(setKind), options: [{ value: '', label: 'Payments & refunds' }, { value: 'payments', label: 'Payments only' }, { value: 'refunds', label: 'Refunds only' }] }),
-    h(Select, { value: status, style: { width: 130 }, 'aria-label': 'Status', onChange: filterChanged(setStatus), options: [{ value: '', label: 'Any status' }, { value: 'paid', label: 'Paid' }, { value: 'refunded', label: 'Refund' }, { value: 'pending', label: 'Pending' }, { value: 'failed', label: 'Failed' }] }),
-    h(Select, { value: method, style: { width: 150 }, 'aria-label': 'Method', onChange: filterChanged(setMethod), options: [{ value: '', label: 'Any method' }, ...Object.entries(METHOD).map(([value, label]) => ({ value, label }))] }),
-    h(Select, { value: provider, style: { width: 170 }, 'aria-label': 'Provider', onChange: filterChanged(setProvider), options: [{ value: '', label: 'Stripe & manual' }, { value: 'stripe', label: 'Stripe' }, { value: 'manual', label: 'Recorded manually' }] }),
-    h(Input.Search, { value: searchInput, allowClear: true, placeholder: 'Customer, email, phone, reference, last 4', style: { width: 280 }, 'aria-label': 'Search payments', onChange: (e) => setSearchInput(e.target.value) }),
-    h(Button, { onClick: load, disabled: state.loading }, 'Refresh'),
-    h(Button, { onClick: exportCsv, loading: exporting, disabled: !d || !d.total }, 'Export CSV'),
+  const anyFilter = !!(kind || status || method || provider || search);
+  const clearFilters = () => {
+    setKind('');
+    setStatus('');
+    setMethod('');
+    setProvider('');
+    setSearchInput('');
+    setSearch('');
+    setPage(1);
+  };
+  const toolbar = h(
+    'div',
+    { style: { display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 } },
+    h(
+      'div',
+      { style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' } },
+      h(
+        Space,
+        { wrap: true, size: 8 },
+        h(Input.Search, { value: searchInput, allowClear: true, placeholder: 'Search customer, email, phone, reference or last 4', style: { width: 340 }, 'aria-label': 'Search payments', onChange: (e) => setSearchInput(e.target.value) }),
+        h(Select, { value: preset, options: PRESETS, style: { width: 150 }, 'aria-label': 'Date range', onChange: filterChanged(setPreset) }),
+        preset === 'custom'
+          ? h(
+              Space,
+              { size: 4 },
+              h(Input, { type: 'date', value: customFrom, 'aria-label': 'From date', style: { width: 150 }, onChange: (e) => filterChanged(setCustomFrom)(e.target.value) }),
+              h('span', null, '–'),
+              h(Input, { type: 'date', value: customTo, 'aria-label': 'To date', style: { width: 150 }, onChange: (e) => filterChanged(setCustomTo)(e.target.value) }),
+            )
+          : null,
+      ),
+      h(
+        Space,
+        { wrap: true, size: 8 },
+        h(ColumnsMenu, { hidden: hiddenColumns, onChange: changeColumns }),
+        h(Button, { onClick: load, disabled: state.loading }, 'Refresh'),
+        h(Button, { onClick: exportCsv, loading: exporting, disabled: !d || !d.total }, 'Export CSV'),
+      ),
+    ),
+    h(
+      Space,
+      { wrap: true, size: 8 },
+      h(Select, { value: kind, style: { width: 170 }, 'aria-label': 'Payments or refunds', onChange: filterChanged(setKind), options: [{ value: '', label: 'Payments & refunds' }, { value: 'payments', label: 'Payments only' }, { value: 'refunds', label: 'Refunds only' }] }),
+      h(Select, { value: status, style: { width: 140 }, 'aria-label': 'Status', onChange: filterChanged(setStatus), options: [{ value: '', label: 'Any status' }, { value: 'paid', label: 'Paid' }, { value: 'refunded', label: 'Refund' }, { value: 'pending', label: 'Pending' }, { value: 'failed', label: 'Failed' }] }),
+      h(Select, { value: method, style: { width: 160 }, 'aria-label': 'Method', onChange: filterChanged(setMethod), options: [{ value: '', label: 'Any method' }, ...Object.entries(METHOD).map(([value, label]) => ({ value, label }))] }),
+      h(Select, { value: provider, style: { width: 170 }, 'aria-label': 'Provider', onChange: filterChanged(setProvider), options: [{ value: '', label: 'Stripe & manual' }, { value: 'stripe', label: 'Stripe' }, { value: 'manual', label: 'Recorded manually' }] }),
+      anyFilter ? h(Button, { type: 'link', onClick: clearFilters, style: { padding: '0 4px' } }, 'Clear filters') : null,
+    ),
     h('a', { ref: dlRef, style: { display: 'none' }, 'aria-hidden': true }),
   );
 
@@ -322,7 +405,7 @@ function PaymentsOverview() {
       })
     : null;
 
-  const columns = [
+  const allColumns = [
     { title: 'Date', dataIndex: 'paidAt', key: 'paidAt', width: 170, render: (v) => fmt(v) },
     { title: 'Customer', dataIndex: 'customerName', key: 'customer', render: (v) => v || h(Typography.Text, { type: 'secondary' }, '—') },
     {
@@ -364,6 +447,8 @@ function PaymentsOverview() {
     },
   ];
 
+  const columns = allColumns.filter((c) => !hiddenColumns.includes(c.key));
+
   const expanded = (r) =>
     h(
       'div',
@@ -386,8 +471,7 @@ function PaymentsOverview() {
   return h(
     'div',
     { role: 'region', 'aria-label': 'Payments overview' },
-    h(Typography.Title, { level: 4, style: { marginTop: 0 } }, 'Payments overview'),
-    filters,
+    toolbar,
     state.error ? h(Alert, { type: 'error', showIcon: true, message: state.error, style: { marginBottom: 12 } }) : null,
     attention,
     cards,

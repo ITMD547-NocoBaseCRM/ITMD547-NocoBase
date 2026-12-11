@@ -180,6 +180,8 @@ earlier generic toolbar, row controls and raw payments table were removed on 202
 and allowed adding, editing and deleting payment records without any balance or audit checks). Payments are recorded
 from the appointment's Payments panel (or by Stripe); the removed blocks are in
 `scripts/backups/payments-page-blocks.backup.json`. Data: `paymentAdmin:report` (Admin / Manager only; logic in `payments/report.ts`).
+- Toolbar: search and date range on the left; **Columns** (choose visible columns; Customer and Amount always
+  shown; remembered per browser), Refresh and Export CSV on the right; filters on the second row with "Clear filters".
 - Date range (this month by default; today, this week, last month, last 30 days, custom; at most 400 days), payments
   and/or refunds, status, method, Stripe or recorded manually, and search by customer name, email, phone, payment
   reference, card last four, notes or id.

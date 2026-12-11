@@ -140,6 +140,42 @@ test('a refund from the overview needs a reason and the still-owed answer', asyn
   assert.deepEqual({ ...call.data, idempotencyKey: undefined }, { paymentId: '60', amount: '129.00', reason: 'Unhappy with service', stillOwed: false, idempotencyKey: undefined });
 });
 
+test('no page heading; the Columns menu hides columns, keeps Customer and Amount, and is remembered', async () => {
+  window.localStorage.clear();
+  const first = await mount();
+  assert.equal(screen.queryByText('Payments overview'), null, 'no heading inside the block');
+  assert.ok(screen.getByRole('columnheader', { name: 'Reference' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+  await settle();
+  const group = await screen.findByRole('group', { name: 'Visible columns' });
+  const box = (label) => within(group).getByLabelText(label);
+  assert.equal(box('Customer (always)').disabled, true);
+  assert.equal(box('Amount (always)').disabled, true);
+  fireEvent.click(box('Reference'));
+  await settle();
+  assert.equal(screen.queryByRole('columnheader', { name: 'Reference' }), null);
+  assert.ok(screen.getByRole('columnheader', { name: 'Customer' }));
+  assert.ok(screen.getByRole('button', { name: 'Columns (7/8)' }));
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('bw.payments.overview.columns.v1')), ['reference']);
+  first.view.unmount();
+  cleanup();
+  await mount();
+  assert.equal(screen.queryByRole('columnheader', { name: 'Reference' }), null, 'remembered after reload');
+  window.localStorage.clear();
+});
+
+test('Clear filters appears once a filter is set and resets them', async () => {
+  const { requests } = await mount();
+  assert.equal(screen.queryByRole('button', { name: 'Clear filters' }), null);
+  fireEvent.change(screen.getByLabelText('Search payments'), { target: { value: 'rachel' } });
+  await settle(500);
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  await settle(500);
+  const last = requests.filter((r) => r.url === 'paymentAdmin:report').pop();
+  assert.equal(last.data.search, '');
+  assert.equal(screen.getByLabelText('Search payments').value, '');
+});
+
 test('roles the server refuses get a short notice instead of data', async () => {
   await mount({ status: 403 });
   assert.ok(screen.getByText('Only Admin and Manager can see the payments overview.'));
