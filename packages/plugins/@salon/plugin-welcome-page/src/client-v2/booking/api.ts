@@ -108,3 +108,18 @@ export function googleCalendarUrl(input: { title: string; startTime: string; end
   const params = new URLSearchParams({ action: 'TEMPLATE', text: input.title, dates: `${stamp(input.startTime)}/${stamp(input.endTime)}`, details: input.description, location: input.location || '' });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
+
+// ------------------------------------------------------------------ online payment
+
+/** Only Stripe's own hosted checkout pages are followed (no open redirects). */
+export function isStripeCheckoutUrl(url: unknown) {
+  try {
+    const u = new URL(String(url));
+    return u.protocol === 'https:' && (u.hostname === 'checkout.stripe.com' || u.hostname.endsWith('.stripe.com'));
+  } catch {
+    return false;
+  }
+}
+
+/** sessionStorage key holding the management link while the customer is on Stripe's page (this tab only). */
+export const PAY_STORAGE = (ref: string) => `bw-booking-pay:${ref}`;

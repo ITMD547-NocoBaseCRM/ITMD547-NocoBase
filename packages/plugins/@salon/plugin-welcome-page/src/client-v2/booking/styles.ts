@@ -89,6 +89,9 @@ export const bookingStyles = `
 .bwb-opt { font-weight: 400; color: var(--muted); font-size: .82rem; }
 .bwb-error { color: var(--err); font-size: .85rem; }
 .bwb fieldset { border: 0; padding: 0; margin: 0; }
+.bwb-payopt { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; align-items: flex-start; cursor: pointer; }
+.bwb-payopt[data-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.bwb-payopt input { margin-top: 3px; }
 .bwb-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
 .bwb-checkline { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; min-height: 44px; }
 .bwb-checkline input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); flex: 0 0 auto; }

@@ -18,6 +18,16 @@ export class PluginCrmClientV2 extends Plugin {
       aclSnippet: 'pm.attendance-settings',
       componentLoader: () => import('./pages/AttendanceSettingsV2'),
     });
+
+    // Settings → Payment Settings (/v client).
+    this.pluginSettingsManager.addMenuItem({ key: 'payment-settings', title: 'Payment Settings', icon: 'CreditCardOutlined', aclSnippet: 'pm.payment-settings' });
+    this.pluginSettingsManager.addPageTabItem({
+      menuKey: 'payment-settings',
+      key: 'index',
+      title: 'Payment Settings',
+      aclSnippet: 'pm.payment-settings',
+      componentLoader: () => import('./pages/PaymentSettingsV2'),
+    });
   }
 }
 
