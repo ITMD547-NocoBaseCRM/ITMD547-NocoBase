@@ -188,6 +188,92 @@ test('an older sample refund (paid, type refund, positive) shows as a refund wit
   assert.equal(within(row).queryByRole('button', { name: 'Refund' }), null);
 });
 
+test('date filter offers longer ranges so older records can be found', async () => {
+  await mount();
+  const select = screen.getAllByLabelText('Date range').find((el) => el.getAttribute('role') === 'combobox');
+  fireEvent.mouseDown(select.closest('.ant-select-selector'));
+  await settle();
+  assert.ok(await screen.findByText('Last 3 months'));
+  assert.ok(await screen.findByText('This year'));
+});
+
+test('Add payment: search a customer, pick an appointment (amount prefilled), confirm, sent once with a key', async () => {
+  const options = (c) => {
+    if (c.data.search) return { customers: [{ id: '7', name: 'Pay Test', contact: 'pay@example.com' }], cashEnabled: false };
+    return { appointments: [{ id: '42', startTime: '2026-12-21T16:00:00Z', status: 'scheduled', totalCents: 11500, outstandingCents: 11500 }, { id: '43', startTime: '2026-12-01T16:00:00Z', status: 'cancelled', totalCents: 5000, outstandingCents: 0 }] };
+  };
+  const { requests } = await mount({ onAction: (c) => (c.url === 'paymentAdmin:recordPaymentOptions' ? options(c) : { paymentId: '900', duplicate: false }) });
+  fireEvent.click(screen.getByRole('button', { name: 'Add payment' }));
+  await settle();
+  const dialog = screen.getByRole('dialog');
+  const ok = within(dialog).getByRole('button', { name: 'Add payment' });
+  assert.equal(ok.disabled, true);
+  const cust = within(dialog).getAllByLabelText('Customer').find((el) => el.getAttribute('role') === 'combobox');
+  fireEvent.change(cust, { target: { value: 'pay' } });
+  await settle(400);
+  fireEvent.click(await screen.findByText('Pay Test · pay@example.com'));
+  await settle(80);
+  const appt = within(dialog).getAllByLabelText('Appointment').find((el) => el.getAttribute('role') === 'combobox');
+  fireEvent.mouseDown(appt.closest('.ant-select-selector'));
+  await settle();
+  const cancelled = await screen.findByText(/cancelled/);
+  assert.ok(cancelled.closest('.ant-select-item-option-disabled'), 'a cancelled appointment cannot take a service payment');
+  fireEvent.click(await screen.findByText(/\$115\.00 due/));
+  await settle();
+  assert.equal(within(dialog).getByLabelText('Amount').value, '115.00');
+  const method = within(dialog).getAllByLabelText('Paid with').find((el) => el.getAttribute('role') === 'combobox');
+  fireEvent.mouseDown(method.closest('.ant-select-selector'));
+  await settle();
+  assert.ok((await screen.findByText('Cash (switched off)')).closest('.ant-select-item-option-disabled'));
+  fireEvent.click(await screen.findByText('Card at the desk'));
+  await settle();
+  assert.equal(ok.disabled, true, 'still needs the confirmation');
+  fireEvent.click(within(dialog).getByRole('checkbox'));
+  fireEvent.click(ok);
+  await settle(80);
+  const sent = requests.filter((r) => r.url === 'paymentAdmin:recordPayment');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].data.customerId, '7');
+  assert.equal(sent[0].data.appointmentId, '42');
+  assert.equal(sent[0].data.type, 'service');
+  assert.equal(sent[0].data.method, 'card');
+  assert.equal(sent[0].data.amount, '115.00');
+  assert.equal(sent[0].data.confirmed, true);
+  assert.match(sent[0].data.idempotencyKey, /^[A-Za-z0-9_-]{16,80}$/);
+  assert.ok(!Number.isNaN(Date.parse(sent[0].data.paidAt)));
+  assert.ok(requests.filter((r) => r.url === 'paymentAdmin:report').length >= 2, 'the list reloads');
+});
+
+test('Add payment: a tip needs no appointment; Other needs a reference', async () => {
+  const { requests } = await mount({ onAction: (c) => (c.url === 'paymentAdmin:recordPaymentOptions' ? (c.data.search ? { customers: [{ id: '8', name: 'Rachel Green', contact: '' }] } : { appointments: [] }) : { paymentId: '901' }) });
+  fireEvent.click(screen.getByRole('button', { name: 'Add payment' }));
+  await settle();
+  const dialog = screen.getByRole('dialog');
+  fireEvent.change(within(dialog).getAllByLabelText('Customer').find((el) => el.getAttribute('role') === 'combobox'), { target: { value: 'rach' } });
+  await settle(400);
+  fireEvent.click(await screen.findByText('Rachel Green'));
+  await settle(60);
+  fireEvent.click(within(dialog).getByText('Tip'));
+  assert.ok(within(dialog).getByText('Appointment (optional)'));
+  fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '5' } });
+  const method = within(dialog).getAllByLabelText('Paid with').find((el) => el.getAttribute('role') === 'combobox');
+  fireEvent.mouseDown(method.closest('.ant-select-selector'));
+  await settle();
+  fireEvent.click((await screen.findAllByText('Other')).find((el) => el.closest('.ant-select-item')));
+  await settle();
+  fireEvent.click(within(dialog).getByRole('checkbox'));
+  const ok = within(dialog).getByRole('button', { name: 'Add payment' });
+  assert.equal(ok.disabled, true);
+  assert.ok(within(dialog).getByText('Enter a reference.'));
+  fireEvent.change(within(dialog).getByLabelText('Reference'), { target: { value: 'Venmo 123' } });
+  fireEvent.click(ok);
+  await settle(80);
+  const sent = requests.find((r) => r.url === 'paymentAdmin:recordPayment').data;
+  assert.equal(sent.type, 'tip');
+  assert.equal(sent.appointmentId, null);
+  assert.equal(sent.reference, 'Venmo 123');
+});
+
 test('apply helper puts the overview block first and keeps every other block', () => {
   const grid = { props: { rows: { r1: [['tbl']], r2: [['ctl']] }, sizes: { r1: [24], r2: [24] }, rowOrder: ['r1', 'r2'] } };
   const out = layoutWithBlockFirst(grid, 'new');

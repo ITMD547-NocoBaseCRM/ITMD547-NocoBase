@@ -248,6 +248,14 @@ Stripe retries, and the membership is cancelled after the last failed retry; mem
 - UI: `scripts/ui/revenue-breakdown.js` (marker `BW-REVENUE breakdown`), a card below the earnings chart: range presets, five totals, ranked one-hue bars by category and method (hover or focus for received / refunded / net), and a table by day or month. The block reads nothing but `paymentAdmin:revenue`; for other roles it renders nothing.
 - Known issue, not changed: the existing earnings chart groups payments by hour with `X-Timezone: +00:00`, but the app sends the browser's offset instead, so hours come back in Central Time and are shifted again; payments between midnight and 6 a.m. appear on the previous day in that chart (totals of whole months are not affected unless such a payment falls on the range boundary). The revenue breakdown places them correctly.
 
+### Add payment (Payments overview; Admin and Manager)
+
+- **Add payment** (above the table) records money received outside Stripe: cash, card at the desk (a terminal not connected to the CRM), bank transfer, mobile payment or other (a reference is required for other). It replaces the old "Add Transaction" button of the raw payments table removed on Dec 10; existing payments are never edited or deleted here, refunds go through Refund.
+- The form: customer (search by name, email or phone), what it is for (service, deposit, tip, other), the appointment (required for service and deposit, optional for a tip; each shows what is still due, cancelled ones cannot take a service payment), amount (pre-filled with the balance), method, date and time received (not in the future, at most 400 days back), reference, notes, and the "money was received" confirmation.
+- Server: `paymentAdmin:recordPayment` (one record per dialog through an idempotency key; at most the outstanding balance; updates the appointment's payment status; audit event `manual_payment_recorded`) and `paymentAdmin:recordPaymentOptions` (customer search, a customer's last 25 appointments with their balance). Receptionist and Staff get 403; the desk keeps recording appointment payments from the appointment drawer.
+- **Tips never pay down an appointment balance** (they are excluded from the appointment summary), so a tip cannot make a service look paid.
+- The date filter also offers **Last 3 months** and **This year**; it opens on this month, so the older sample payments (August to November) are found with those ranges or custom dates.
+
 ### Refunds (`paymentAdmin:refund`, Admin and Manager only)
 
 - **Rules:** a reason is required, plus a submission key. At most the payment's remaining refundable amount, counting
@@ -429,6 +437,11 @@ All online appointment payment flows have now been executed live in Stripe test 
 - Live: breakdown and Payments overview agree for December 1–11 (received $590.00, refunded $322.00, net $268.00, Stripe fees $17.90) and for all of 2026 (net $25,762.00); the fixed earnings chart shows the same December totals. Receptionist and Staff get 403.
 - December by category: services and deposits $219.00, memberships $49.00, packages $0.00 (the $299 test sale and its refund); by method: card online $246.00, cash $22.00.
 - Added on the three Earnings tabs (blocks `p7svm966cac`, `i9din61p36f`, `1z3eera0k0b`); refund rule fixed in 7 Statistics blocks.
+
+### Add payment (December 11, 2026)
+
+- Server tests (container copy, vitest): 78/78, including 4 for Add payment (roles, validation, once per submission, chosen date, appointment status, tips not counted toward the balance, appointment list). Panel tests: `payments-management` 13/13.
+- Live: all 393 payments (August to December) were still in the database; the page had opened on December only. Customer search finds "pay t", "Gabriela Santos", "555-0112" and email parts; Gabriela Santos' appointments are listed with what is due; Receptionist gets 403 on recordPayment. No payment was recorded during the live check.
 
 ## 9. Not built yet (next phases)
 

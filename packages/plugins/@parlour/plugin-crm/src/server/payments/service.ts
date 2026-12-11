@@ -148,7 +148,8 @@ export class PaymentService {
       waivedCents,
       coveredCents,
       totalCents: totalCents ?? 0,
-      rows: rows.map((r: any) => ({ status: r.status, amountCents: cents(r.amount) })),
+      // Tips are not part of the price, so they never pay down the balance.
+      rows: rows.filter((r: any) => r.paymentType !== 'tip').map((r: any) => ({ status: r.status, amountCents: cents(r.amount) })),
       pendingCents,
       cancelled: appointment.status === 'cancelled',
     });
@@ -616,6 +617,115 @@ export class PaymentService {
       throw error;
     }
     return { paymentId: String(paymentId), duplicate: false, summary: await this.deskSummary(ctx, input.appointmentId) };
+  }
+
+  /**
+   * Payments overview → "Add payment" (Admin and Manager): money received outside Stripe (cash, card on a terminal
+   * not connected to the CRM, bank transfer, mobile payment, other). Linked to a customer and optionally to one of
+   * their appointments (then the appointment's payment status is updated). Never edits an existing payment.
+   */
+  async recordPayment(ctx: any, input: any) {
+    const actor = this.actor(ctx);
+    this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can add payments here.');
+    const settings = await this.settings();
+    const METHODS = ['cash', 'card', 'bankTransfer', 'mobilePayment', 'other'];
+    const TYPES = ['service', 'deposit', 'tip', 'other'];
+    const method = String(input?.method || '');
+    if (!METHODS.includes(method)) throw new PaymentError('method', 'Choose how the customer paid.', 422);
+    const type = String(input?.type || '');
+    if (!TYPES.includes(type)) throw new PaymentError('type', 'Choose what the payment is for.', 422);
+    if (method === 'cash' && !settings.cashEnabled) throw new PaymentError('disabled', 'Cash payments are switched off in Payment Settings.', 409);
+    if (input?.confirmed !== true) throw new PaymentError('confirm', 'Please confirm that the money was received.', 422);
+    if (!KEY_RE.test(String(input?.idempotencyKey || ''))) throw new PaymentError('request', 'Please reload and try again.', 400);
+    let amountCents: number;
+    try {
+      amountCents = toCents(String(input?.amount ?? ''));
+    } catch {
+      throw new PaymentError('amount', 'Enter the amount received, e.g. 45.00.', 422);
+    }
+    if (amountCents <= 0) throw new PaymentError('amount', 'Enter an amount greater than zero.', 422);
+    const reference = String(input?.reference || '').trim().slice(0, 120);
+    if (method === 'other' && !reference) throw new PaymentError('reference', 'Enter a reference for a payment taken another way.', 422);
+    const notes = String(input?.notes || '').trim().slice(0, 500);
+    let paidAt = new Date();
+    if (input?.paidAt) {
+      const d = new Date(String(input.paidAt));
+      if (Number.isNaN(d.getTime())) throw new PaymentError('date', 'Choose a valid payment date.', 422);
+      if (d.getTime() > Date.now() + 5 * 60000) throw new PaymentError('date', 'The payment date cannot be in the future.', 422);
+      if (d.getTime() < Date.now() - 400 * 86400000) throw new PaymentError('date', 'The payment date is too far in the past.', 422);
+      paidAt = d;
+    }
+
+    const dup = plain(await this.repo('payments').findOne({ filter: { idempotencyKey: input.idempotencyKey } }));
+    if (dup) return { paymentId: String(dup.id), duplicate: true };
+    const transaction = await this.db.sequelize.transaction();
+    let paymentId: any;
+    let appointmentId: any = null;
+    try {
+      const customer = plain(await this.model('customers').findOne({ where: { id: input?.customerId ?? null }, transaction }));
+      if (!customer) throw new PaymentError('customer', 'Choose the customer who paid.', 422);
+      if (input?.appointmentId !== undefined && input?.appointmentId !== null && input?.appointmentId !== '') {
+        const appointment = plain(await this.model('appointments').findOne({ where: { id: input.appointmentId }, lock: transaction.LOCK.UPDATE, transaction }));
+        if (!appointment || String(appointment.customerId) !== String(customer.id)) throw new PaymentError('appointment', 'That appointment does not belong to this customer.', 422);
+        if (appointment.status === 'cancelled' && type !== 'tip') throw new PaymentError('cancelled', 'This appointment is cancelled.', 409);
+        if (type !== 'tip') {
+          const { summary, totalKnown } = await this.appointmentSummary(appointment.id, transaction);
+          if (totalKnown && amountCents > summary.outstandingCents) throw new PaymentError('amount', `That is more than the outstanding balance (${formatCents(summary.outstandingCents)}).`, 409);
+        }
+        appointmentId = appointment.id;
+      } else if (type === 'service' || type === 'deposit') {
+        throw new PaymentError('appointment', 'Choose the appointment this payment is for.', 422);
+      }
+      const created = await this.repo('payments').create({
+        values: {
+          customerId: customer.id, appointmentId, amount: Number(fromCents(amountCents)), currency: settings.currency, status: 'paid',
+          paymentDate: paidAt, paymentMethod: method, paymentType: type, paymentProvider: 'manual', transactionReference: reference || null,
+          notes: [notes, `Recorded by ${actor.label}.`].filter(Boolean).join(' '), idempotencyKey: input.idempotencyKey,
+        },
+        transaction,
+        context: ctx,
+      });
+      paymentId = created.get('id');
+      if (appointmentId) await this.refreshAppointmentStatus(appointmentId, transaction);
+      await this.audit('manual_payment_recorded', actor, { paymentId, appointmentId }, { amountCents, method, type, reference: reference || null, paidAt: paidAt.toISOString() }, transaction);
+      await transaction.commit();
+    } catch (error: any) {
+      await transaction.rollback();
+      if (error?.name === 'SequelizeUniqueConstraintError') {
+        const again = plain(await this.repo('payments').findOne({ filter: { idempotencyKey: input.idempotencyKey } }));
+        if (again) return { paymentId: String(again.id), duplicate: true };
+      }
+      throw error;
+    }
+    return { paymentId: String(paymentId), duplicate: false };
+  }
+
+  /** "Add payment" form: customers matching a search, or one customer's recent appointments with what is still due. */
+  async recordPaymentOptions(ctx: any, input: any) {
+    const actor = this.actor(ctx);
+    this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can add payments here.');
+    const settings = await this.settings();
+    if (input?.customerId) {
+      const appts = (
+        await this.repo('appointments').find({ filter: { customerId: input.customerId }, sort: ['-startTime'], limit: 25, fields: ['id', 'startTime', 'status'] })
+      ).map(plain);
+      const out = [];
+      for (const a of appts) {
+        const { summary, totalKnown } = await this.appointmentSummary(a.id);
+        out.push({ id: String(a.id), startTime: a.startTime, status: a.status, totalCents: totalKnown ? summary.totalCents : null, outstandingCents: totalKnown ? summary.outstandingCents : null });
+      }
+      return { appointments: out, cashEnabled: !!settings.cashEnabled };
+    }
+    const q = String(input?.search || '').trim().slice(0, 60);
+    if (q.length < 2) return { customers: [], cashEnabled: !!settings.cashEnabled };
+    // Every word must match the first name, last name, email or phone ("pay test", "555-0112").
+    const words = q.split(/\s+/).filter(Boolean).slice(0, 4);
+    const filter = { $and: words.map((w) => ({ $or: ['firstName', 'lastName', 'email', 'phone'].map((f) => ({ [f]: { $includes: w } })) })) };
+    const rows = (await this.repo('customers').find({ filter, limit: 20, fields: ['id', 'firstName', 'lastName', 'email', 'phone'] })).map(plain);
+    return {
+      customers: rows.map((c: any) => ({ id: String(c.id), name: [c.firstName, c.lastName].filter(Boolean).join(' ').trim() || 'Customer', contact: c.email || c.phone || '' })),
+      cashEnabled: !!settings.cashEnabled,
+    };
   }
 
   /** Payment link for the outstanding balance (or an authorised part of it). Replaces older open links. */

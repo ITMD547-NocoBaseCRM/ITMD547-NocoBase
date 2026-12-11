@@ -96,9 +96,11 @@ export function registerPayments(app: Application, service: () => PaymentService
       refund: run((ctx) => s().refund(ctx, values(ctx))),
       report: run((ctx) => s().report(ctx, values(ctx))),
       revenue: run((ctx) => s().revenue(ctx, values(ctx))),
+      recordPayment: run((ctx) => s().recordPayment(ctx, values(ctx))),
+      recordPaymentOptions: run((ctx) => s().recordPaymentOptions(ctx, values(ctx))),
     },
   });
-  app.acl.allow('paymentAdmin', ['getSettings', 'updateSettings', 'refund', 'report', 'revenue'], 'loggedIn');
+  app.acl.allow('paymentAdmin', ['getSettings', 'updateSettings', 'refund', 'report', 'revenue', 'recordPayment', 'recordPaymentOptions'], 'loggedIn');
 
   // Memberships on Stripe Billing (customer profile panel). Roles are checked in the service.
   app.resourceManager.define({

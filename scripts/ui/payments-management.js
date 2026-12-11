@@ -1,9 +1,10 @@
-// BW-PAYMENTS management-page v4 – "Payments overview" on the Payments page (Admin and Manager).
+// BW-PAYMENTS management-page v5 – "Payments overview" on the Payments page (Admin and Manager).
 //
 // Runs in NocoBase's JS block runtime. All data comes from paymentAdmin:report (Admin / Manager only, checked on the
 // server), which computes every amount; refunds go through paymentAdmin:refund. Cards are shown only as brand and
 // last four digits. Received money = paid rows; refunds are separate negative rows; net = received − refunded;
-// pending and failed rows are listed but never counted as money.
+// pending and failed rows are listed but never counted as money. "Add payment" records money received outside
+// Stripe through paymentAdmin:recordPayment (confirmed, once per submission, audited); payments are never edited.
 
 const { React } = ctx.libs;
 const { Alert, Button, Checkbox, Dropdown, Empty, Input, Modal, Radio, Segmented, Select, Space, Spin, Table, Tag, Typography, message } = ctx.libs.antd;
@@ -42,6 +43,8 @@ function presetRange(key, now = new Date()) {
   }
   if (key === 'month') return [new Date(today.getFullYear(), today.getMonth(), 1), new Date(today.getFullYear(), today.getMonth() + 1, 1)];
   if (key === 'lastMonth') return [new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 1)];
+  if (key === 'last3') return [new Date(today.getFullYear(), today.getMonth() - 2, 1), addDays(today, 1)];
+  if (key === 'year') return [new Date(today.getFullYear(), 0, 1), addDays(today, 1)];
   return [addDays(today, -29), addDays(today, 1)]; // last 30 days
 }
 const PRESETS = [
@@ -50,6 +53,8 @@ const PRESETS = [
   { value: 'month', label: 'This month' },
   { value: 'lastMonth', label: 'Last month' },
   { value: 'last30', label: 'Last 30 days' },
+  { value: 'last3', label: 'Last 3 months' },
+  { value: 'year', label: 'This year' },
   { value: 'custom', label: 'Custom dates' },
 ];
 
@@ -218,6 +223,185 @@ function RefundDialog({ row, onClose, onDone }) {
 }
 
 // ------------------------------------------------------------------ page
+// "Add payment": money received outside Stripe. The server checks the role, the customer/appointment link and the
+// balance, and records it once per dialog (idempotency key).
+const TYPE_CHOICES = [
+  { value: 'service', label: 'Service' },
+  { value: 'deposit', label: 'Deposit' },
+  { value: 'tip', label: 'Tip' },
+  { value: 'other', label: 'Other' },
+];
+const localNow = () => {
+  const d = new Date();
+  d.setSeconds(0, 0);
+  return `${ymd(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+function AddPaymentDialog({ onClose, onDone }) {
+  const [key] = useState(newKey);
+  const [customers, setCustomers] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [customer, setCustomer] = useState(undefined);
+  const [appointments, setAppointments] = useState([]);
+  const [loadingAppts, setLoadingAppts] = useState(false);
+  const [cashEnabled, setCashEnabled] = useState(true);
+  const [form, setForm] = useState({ type: 'service', appointmentId: undefined, amount: '', method: undefined, paidAt: localNow(), reference: '', notes: '' });
+  const [confirmed, setConfirmed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const timer = useRef(null);
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v && v.target ? v.target.value : v }));
+
+  const search = (text) => {
+    clearTimeout(timer.current);
+    if (String(text || '').trim().length < 2) return setCustomers([]);
+    timer.current = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await ctx.api.request({ url: 'paymentAdmin:recordPaymentOptions', method: 'post', data: { search: text } });
+        setCustomers(res?.data?.data?.customers || []);
+        setCashEnabled(res?.data?.data?.cashEnabled !== false);
+      } catch (e) {
+        setError(errText(e));
+      } finally {
+        setSearching(false);
+      }
+    }, 300);
+  };
+  useEffect(() => {
+    setAppointments([]);
+    setForm((f) => ({ ...f, appointmentId: undefined }));
+    if (!customer) return;
+    setLoadingAppts(true);
+    ctx.api
+      .request({ url: 'paymentAdmin:recordPaymentOptions', method: 'post', data: { customerId: customer } })
+      .then((res) => setAppointments(res?.data?.data?.appointments || []))
+      .catch((e) => setError(errText(e)))
+      .finally(() => setLoadingAppts(false));
+  }, [customer]);
+
+  const needsAppointment = form.type === 'service' || form.type === 'deposit';
+  const showAppointment = form.type !== 'other';
+  const chosen = appointments.find((a) => a.id === form.appointmentId);
+  const apptLabel = (a) => {
+    const due = a.outstandingCents == null ? '' : a.outstandingCents > 0 ? ` · ${money(a.outstandingCents)} due` : ' · paid';
+    return `${fmt(a.startTime)}${a.status === 'cancelled' ? ' · cancelled' : ''}${due}`;
+  };
+  const missing = !customer ? 'Choose the customer.' : needsAppointment && !form.appointmentId ? 'Choose the appointment.' : !form.amount ? 'Enter the amount.' : !form.method ? 'Choose how they paid.' : form.method === 'other' && !form.reference.trim() ? 'Enter a reference.' : '';
+
+  const submit = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      const paidAt = form.paidAt ? new Date(form.paidAt).toISOString() : undefined;
+      const res = await ctx.api.request({
+        url: 'paymentAdmin:recordPayment',
+        method: 'post',
+        data: {
+          customerId: customer,
+          appointmentId: showAppointment ? form.appointmentId || null : null,
+          type: form.type,
+          method: form.method,
+          amount: form.amount,
+          paidAt,
+          reference: form.reference,
+          notes: form.notes,
+          confirmed: true,
+          idempotencyKey: key,
+        },
+      });
+      message.success(res?.data?.data?.duplicate ? 'This payment was already recorded.' : 'Payment added.');
+      onDone();
+    } catch (e) {
+      setError(errText(e));
+      setSaving(false);
+    }
+  };
+
+  const label = (text, node, hint) => h('label', { style: { display: 'block', marginBottom: 12 } }, h('div', { style: { marginBottom: 4 } }, text), node, hint ? h(Typography.Text, { type: 'secondary', style: { fontSize: 12 } }, hint) : null);
+  return h(
+    Modal,
+    {
+      open: true,
+      title: 'Add payment',
+      okText: 'Add payment',
+      onCancel: onClose,
+      onOk: submit,
+      confirmLoading: saving,
+      okButtonProps: { disabled: !!missing || !confirmed },
+      destroyOnClose: true,
+    },
+    h(Typography.Paragraph, { type: 'secondary' }, 'For money received outside Stripe. Online card payments are recorded automatically. To give money back, use Refund on the payment.'),
+    error ? h(Alert, { type: 'error', showIcon: true, message: error, style: { marginBottom: 12 } }) : null,
+    label(
+      'Customer',
+      h(Select, {
+        showSearch: true,
+        value: customer,
+        placeholder: 'Type a name, email or phone',
+        filterOption: false,
+        onSearch: search,
+        onChange: setCustomer,
+        notFoundContent: searching ? h(Spin, { size: 'small' }) : null,
+        options: customers.map((c) => ({ value: c.id, label: c.contact ? `${c.name} · ${c.contact}` : c.name })),
+        style: { width: '100%' },
+        'aria-label': 'Customer',
+      }),
+    ),
+    label('What is it for', h(Radio.Group, { value: form.type, onChange: set('type'), options: TYPE_CHOICES, optionType: 'button', 'aria-label': 'What the payment is for' })),
+    showAppointment
+      ? label(
+          needsAppointment ? 'Appointment' : 'Appointment (optional)',
+          h(Select, {
+            value: form.appointmentId,
+            allowClear: !needsAppointment,
+            disabled: !customer,
+            loading: loadingAppts,
+            placeholder: !customer ? 'Choose the customer first' : loadingAppts ? 'Loading appointments…' : appointments.length ? 'Choose an appointment' : 'No appointments',
+            onChange: (v) => {
+              const a = appointments.find((x) => x.id === v);
+              setForm((f) => ({ ...f, appointmentId: v, amount: f.amount || (form.type !== 'tip' && a && a.outstandingCents > 0 ? plain(a.outstandingCents) : f.amount) }));
+            },
+            options: appointments.map((a) => ({ value: a.id, label: apptLabel(a), disabled: a.status === 'cancelled' && form.type !== 'tip' })),
+            style: { width: '100%' },
+            'aria-label': 'Appointment',
+          }),
+          form.type === 'tip' ? 'A tip does not count toward the appointment balance.' : chosen && chosen.outstandingCents != null ? `Still due: ${money(chosen.outstandingCents)}` : null,
+        )
+      : null,
+    h(
+      'div',
+      { style: { display: 'flex', gap: 12, flexWrap: 'wrap' } },
+      h('div', { style: { flex: '1 1 140px' } }, label('Amount', h(Input, { prefix: '$', inputMode: 'decimal', value: form.amount, onChange: set('amount'), placeholder: '0.00', 'aria-label': 'Amount' }))),
+      h(
+        'div',
+        { style: { flex: '1 1 180px' } },
+        label(
+          'Paid with',
+          h(Select, {
+            value: form.method,
+            placeholder: 'Choose',
+            onChange: set('method'),
+            options: [
+              { value: 'cash', label: cashEnabled ? 'Cash' : 'Cash (switched off)', disabled: !cashEnabled },
+              { value: 'card', label: 'Card at the desk' },
+              { value: 'bankTransfer', label: 'Bank transfer' },
+              { value: 'mobilePayment', label: 'Mobile payment' },
+              { value: 'other', label: 'Other' },
+            ],
+            style: { width: '100%' },
+            'aria-label': 'Paid with',
+          }),
+        ),
+      ),
+    ),
+    label('Date and time received', h(Input, { type: 'datetime-local', value: form.paidAt, max: localNow(), onChange: set('paidAt'), 'aria-label': 'Date and time received' })),
+    label(form.method === 'other' ? 'Reference' : 'Reference (optional)', h(Input, { value: form.reference, maxLength: 120, onChange: set('reference'), placeholder: 'e.g. terminal receipt or transfer number', 'aria-label': 'Reference' })),
+    label('Notes (optional)', h(Input.TextArea, { value: form.notes, maxLength: 500, rows: 2, onChange: set('notes'), 'aria-label': 'Notes' })),
+    h(Checkbox, { checked: confirmed, onChange: (e) => setConfirmed(e.target.checked) }, form.amount ? `I confirm ${money(Math.round(Number(form.amount) * 100) || 0)} was received.` : 'I confirm the money was received.'),
+    missing ? h('div', null, h(Typography.Text, { type: 'secondary', style: { fontSize: 12 } }, missing)) : null,
+  );
+}
+
 function Card({ label, value, sub, tone }) {
   return h(
     'div',
@@ -275,6 +459,7 @@ function PaymentsOverview() {
     [range, kind, status, method, provider, search, page, pageSize],
   );
 
+  const [adding, setAdding] = useState(false);
   const load = useCallback(async () => {
     const data = query();
     if (!data) {
@@ -383,7 +568,8 @@ function PaymentsOverview() {
       { size: 8 },
       h(ColumnsMenu, { hidden: hiddenColumns, onChange: changeColumns }),
       h(Button, { onClick: load, disabled: state.loading }, 'Refresh'),
-      h(Button, { type: 'primary', onClick: exportCsv, loading: exporting, disabled: !d || !d.total }, 'Export CSV'),
+      h(Button, { onClick: exportCsv, loading: exporting, disabled: !d || !d.total }, 'Export CSV'),
+      d?.canRefund !== false ? h(Button, { type: 'primary', onClick: () => setAdding(true) }, 'Add payment') : null,
     ),
     h('a', { ref: dlRef, style: { display: 'none' }, 'aria-hidden': true }),
   );
@@ -520,6 +706,15 @@ function PaymentsOverview() {
         load();
       },
     }),
+    adding
+      ? h(AddPaymentDialog, {
+          onClose: () => setAdding(false),
+          onDone: () => {
+            setAdding(false);
+            load();
+          },
+        })
+      : null,
   );
 }
 

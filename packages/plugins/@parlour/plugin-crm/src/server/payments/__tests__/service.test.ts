@@ -231,6 +231,65 @@ describe('studio payments', () => {
   });
 });
 
+describe('add payment (Payments overview)', () => {
+  const base = { customerId: 7, appointmentId: 1, type: 'service', method: 'card', amount: '40.00', confirmed: true };
+  const seed = () => {
+    tables.paymentAttempts = [];
+    tables.customers = [{ id: 7, firstName: 'Pay', lastName: 'Test' }, { id: 8, firstName: 'Rachel', lastName: 'Green' }];
+    tables.appointments.push({ id: 2, status: 'scheduled', customerId: 8 });
+  };
+
+  it('is for Admin and Manager, needs a confirmed amount, a customer, and an appointment of that customer for services', async () => {
+    const { svc } = makeService();
+    seed();
+    const k = (n: number) => `addpaymentkey000${n}`;
+    await expect(svc.recordPayment(deskCtx('receptionist'), { ...base, idempotencyKey: k(1) })).rejects.toMatchObject({ status: 403 });
+    await expect(svc.recordPayment(deskCtx('staff'), { ...base, idempotencyKey: k(1) })).rejects.toMatchObject({ status: 403 });
+    await expect(svc.recordPayment(deskCtx('admin'), { ...base, confirmed: false, idempotencyKey: k(1) })).rejects.toMatchObject({ code: 'confirm' });
+    await expect(svc.recordPayment(deskCtx('admin'), { ...base, method: 'onlineCard', idempotencyKey: k(1) })).rejects.toMatchObject({ code: 'method' });
+    await expect(svc.recordPayment(deskCtx('admin'), { ...base, type: 'membership', idempotencyKey: k(1) })).rejects.toMatchObject({ code: 'type' });
+    await expect(svc.recordPayment(deskCtx('admin'), { ...base, customerId: 99, idempotencyKey: k(1) })).rejects.toMatchObject({ code: 'customer' });
+    await expect(svc.recordPayment(deskCtx('admin'), { ...base, appointmentId: 2, idempotencyKey: k(1) })).rejects.toMatchObject({ code: 'appointment' });
+    await expect(svc.recordPayment(deskCtx('admin'), { ...base, appointmentId: null, idempotencyKey: k(1) })).rejects.toMatchObject({ code: 'appointment' });
+    await expect(svc.recordPayment(deskCtx('admin'), { ...base, amount: '120.01', idempotencyKey: k(1) })).rejects.toMatchObject({ code: 'amount' });
+    await expect(svc.recordPayment(deskCtx('admin'), { ...base, method: 'other', idempotencyKey: k(1) })).rejects.toMatchObject({ code: 'reference' });
+    await expect(svc.recordPayment(deskCtx('admin'), { ...base, paidAt: new Date(Date.now() + 86400000).toISOString(), idempotencyKey: k(1) })).rejects.toMatchObject({ code: 'date' });
+    expect(tables.payments).toHaveLength(0);
+  });
+
+  it('records once per submission, with the chosen date, and updates the appointment status', async () => {
+    const { svc } = makeService();
+    seed();
+    const paidAt = new Date(Date.now() - 3 * 86400000).toISOString();
+    const first = await svc.recordPayment(deskCtx('manager'), { ...base, paidAt, reference: 'Terminal 0042', idempotencyKey: 'addpaymentkey0011' });
+    const again = await svc.recordPayment(deskCtx('manager'), { ...base, paidAt, reference: 'Terminal 0042', idempotencyKey: 'addpaymentkey0011' });
+    expect(again).toMatchObject({ paymentId: first.paymentId, duplicate: true });
+    expect(tables.payments).toHaveLength(1);
+    expect(tables.payments[0]).toMatchObject({ customerId: 7, appointmentId: 1, amount: 40, status: 'paid', paymentMethod: 'card', paymentType: 'service', paymentProvider: 'manual', transactionReference: 'Terminal 0042' });
+    expect(new Date(tables.payments[0].paymentDate).toISOString()).toBe(paidAt);
+    expect(tables.appointments[0].paymentStatus).toBe('partially_paid');
+    expect(tables.paymentAuditEvents.some((e: any) => e.action === 'manual_payment_recorded' || e.event === 'manual_payment_recorded' || JSON.stringify(e).includes('manual_payment_recorded'))).toBe(true);
+  });
+
+  it('a tip can go with an appointment without paying down its balance; a tip needs no appointment', async () => {
+    const { svc } = makeService();
+    seed();
+    await svc.recordPayment(deskCtx('admin'), { ...base, type: 'tip', method: 'cash', amount: '200.00', idempotencyKey: 'addpaymentkey0021' });
+    const { summary } = await svc.appointmentSummary(1);
+    expect(summary).toMatchObject({ paidCents: 0, outstandingCents: 12000 });
+    await svc.recordPayment(deskCtx('admin'), { customerId: 8, type: 'tip', method: 'mobilePayment', amount: '5', confirmed: true, idempotencyKey: 'addpaymentkey0022' });
+    expect(tables.payments.map((p: any) => p.appointmentId)).toEqual([1, null]);
+  });
+
+  it('lists a customer\'s appointments with what is still due', async () => {
+    const { svc } = makeService();
+    seed();
+    const r = await svc.recordPaymentOptions(deskCtx('admin'), { customerId: 7 });
+    expect(r.appointments).toEqual([expect.objectContaining({ id: '1', totalCents: 12000, outstandingCents: 12000 })]);
+    await expect(svc.recordPaymentOptions(deskCtx('receptionist'), { customerId: 7 })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
 describe('revenue breakdown', () => {
   const range = { start: '2026-12-01', end: '2026-12-31' };
   const seed = () => {
