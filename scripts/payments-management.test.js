@@ -73,10 +73,7 @@ test('loads this month from the report and shows the server totals and attention
 
 test('changing a filter asks the server again from page 1', async () => {
   const { requests } = await mount();
-  const input = screen.getAllByLabelText('Payments or refunds').find((el) => el.getAttribute('role') === 'combobox');
-  fireEvent.mouseDown(input.closest('.ant-select-selector'));
-  await settle();
-  fireEvent.click(await screen.findByText('Refunds only'));
+  fireEvent.click(screen.getByText('Refunds'));
   await settle(60);
   const last = requests.filter((r) => r.url === 'paymentAdmin:report').pop();
   assert.equal(last.data.kind, 'refunds');
