@@ -6,6 +6,7 @@ import { StripeConfig, publicConfig, readStripeConfig } from './config';
 import { formatCents, fromCents, toCents } from './money';
 import { PaymentSettings, bookingOptions, readPaymentSettings, validateSettings } from './policy';
 import { PaymentProvider, ProviderCheckoutState, StripeProvider, loadStripeSdk } from './provider';
+import { ReportQueryError, filterRows, pageOf, parseReportQuery, toReportRow, totalsOf } from './report';
 import { canMoveAttempt, checkoutOutcome, refundOutcome, summarize } from './status';
 
 /**
@@ -777,6 +778,85 @@ export class PaymentService {
   }
 
   // ------------------------------------------------------------------ settings (Admin / Manager)
+
+  /**
+   * Payments management page (Admin / Manager): payments and refunds in a date range, filtered and searched, with
+   * totals over the whole result and the items that need attention. `exportAll` returns up to 5,000 rows for CSV.
+   */
+  async report(ctx: any, input: any) {
+    const actor = this.actor(ctx);
+    this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can see the payments report.');
+    let q;
+    try {
+      q = parseReportQuery(input, { maxPageSize: input?.exportAll ? 5000 : 100 });
+    } catch (error: any) {
+      if (error instanceof ReportQueryError) throw new PaymentError('query', error.message, 422);
+      throw error;
+    }
+    const filter: any = { paymentDate: { $gte: q.from.toISOString(), $lt: q.to.toISOString() } };
+    if (q.status) filter.status = q.status;
+    if (q.method) filter.paymentMethod = q.method;
+    const raw = (await this.repo('payments').find({ filter, sort: ['-paymentDate', '-id'], limit: 20000 })).map(plain);
+    const customerIds = Array.from(new Set(raw.map((p: any) => p.customerId).filter((v: any) => v !== null && v !== undefined)));
+    const customers = customerIds.length
+      ? (await this.repo('customers').find({ filter: { id: { $in: customerIds } }, fields: ['id', 'firstName', 'lastName', 'email', 'phone'] })).map(plain)
+      : [];
+    const byId = new Map(customers.map((c: any) => [String(c.id), c]));
+    const nameOf = (id: any) => {
+      const c: any = byId.get(String(id));
+      return c ? [c.firstName, c.lastName].filter(Boolean).join(' ').trim() || 'Customer' : '';
+    };
+    const needle = q.search.toLowerCase();
+    const digits = q.search.replace(/\D/g, '');
+    const contactMatch = (row: any) => {
+      const c: any = byId.get(String(row.customerId));
+      if (!c) return false;
+      if (needle && String(c.email || '').toLowerCase().includes(needle)) return true;
+      return digits.length >= 4 && String(c.phone || '').replace(/\D/g, '').includes(digits);
+    };
+    const rows = filterRows(raw.map((p: any) => toReportRow(p, nameOf(p.customerId))), q, contactMatch);
+    const totals = totalsOf(rows);
+    const page = pageOf(rows, q.page, q.pageSize);
+
+    // What can still be refunded on the listed payments (pending refunds count against it).
+    const paidIds = page.rows.filter((r) => r.status === 'paid' && r.amountCents > 0).map((r) => r.id);
+    const refunds = paidIds.length ? (await this.repo('paymentRefunds').find({ filter: { paymentId: { $in: paidIds } } })).map(plain) : [];
+    const refundsOf = (id: string) => refunds.filter((r: any) => String(r.paymentId) === id);
+    const listed = page.rows.map((r) => {
+      const own = refundsOf(r.id);
+      const held = own.filter((x: any) => x.status === 'pending' || x.status === 'succeeded').reduce((a: number, x: any) => a + Number(x.amountCents || 0), 0);
+      return {
+        ...r,
+        refundableCents: r.status === 'paid' && r.amountCents > 0 ? Math.max(0, r.amountCents - held) : 0,
+        refunds: own.map((x: any) => ({ id: String(x.id), amountCents: Number(x.amountCents), status: x.status, reason: x.reason, stillOwed: x.stillOwed !== false, at: x.createdAt })),
+      };
+    });
+
+    // Needs attention (independent of the filters): refunds waiting for Stripe or failed, paid bookings in exception.
+    const since = new Date(Date.now() - 30 * 86400000);
+    const pendingRefunds = (await this.repo('paymentRefunds').find({ filter: { status: 'pending' } })).map(plain);
+    const failedRefunds = (await this.repo('paymentRefunds').find({ filter: { status: 'failed' } })).map(plain).filter((r: any) => !r.createdAt || new Date(r.createdAt) >= since);
+    const exceptions = (await this.repo('paymentAttempts').find({ filter: { status: 'exception' } })).map(plain);
+    const attention = [
+      ...pendingRefunds.map((r: any) => ({ kind: 'refund_pending', id: String(r.id), paymentId: String(r.paymentId), appointmentId: r.appointmentId ? String(r.appointmentId) : null, amountCents: Number(r.amountCents), at: r.createdAt, text: 'Refund waiting for Stripe confirmation' })),
+      ...failedRefunds.map((r: any) => ({ kind: 'refund_failed', id: String(r.id), paymentId: String(r.paymentId), appointmentId: r.appointmentId ? String(r.appointmentId) : null, amountCents: Number(r.amountCents), at: r.createdAt, text: `Refund failed${r.failureReason ? `: ${String(r.failureReason).slice(0, 120)}` : ''}` })),
+      ...exceptions.map((a: any) => ({ kind: 'payment_exception', id: String(a.id), paymentId: a.paymentId ? String(a.paymentId) : null, appointmentId: a.appointmentId ? String(a.appointmentId) : null, amountCents: Number(a.amountCents), at: a.resolvedAt || a.createdAt, text: `Paid booking needs attention${a.exceptionReason ? `: ${String(a.exceptionReason).slice(0, 120)}` : ''}` })),
+    ];
+
+    return {
+      range: { from: q.from.toISOString(), to: q.to.toISOString() },
+      totals,
+      // `items`, not `rows`: NocoBase's response wrapper treats a body with `rows` as a paged list and rewrites it.
+      items: listed,
+      page: page.page,
+      pages: page.pages,
+      total: page.total,
+      pageSize: q.pageSize,
+      attention,
+      currency: (await this.settings()).currency,
+      canRefund: true,
+    };
+  }
 
   async getSettings(ctx: any) {
     this.requireRole(this.actor(ctx), FINANCE_ROLES);

@@ -1,0 +1,157 @@
+// Tests for the Payments overview block (scripts/ui/payments-management.js); no running NocoBase needed.
+// Run: yarn test:payments-management
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { installDom } = require('./test-support/jsdom-env');
+
+installDom();
+
+const React = require('react');
+const antd = require('antd');
+const { act, cleanup, fireEvent, render, screen, waitFor, within } = require('@testing-library/react');
+const { layoutWithBlockFirst } = require('./apply-payments-management');
+
+const CODE = fs.readFileSync(path.join(__dirname, 'ui', 'payments-management.js'), 'utf8');
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const settle = async (ms = 40) => act(async () => new Promise((r) => setTimeout(r, ms)));
+test.afterEach(() => cleanup());
+
+const ROWS = [
+  { id: '61', paidAt: '2026-12-10T22:50:00Z', amountCents: -1000, status: 'refunded', method: 'onlineCard', type: 'refund', provider: 'stripe', customerName: 'Pay Test', appointmentId: '1', reference: null, card: null, receiptUrl: null, feeCents: null, refundOfPaymentId: '60', notes: null, refundableCents: 0, refunds: [] },
+  { id: '60', paidAt: '2026-12-10T21:22:00Z', amountCents: 13900, status: 'paid', method: 'onlineCard', type: 'service', provider: 'stripe', customerName: 'Pay Test', appointmentId: '1', reference: null, card: 'visa •••• 4242', receiptUrl: 'https://pay.stripe.com/receipts/x', feeCents: 433, refundOfPaymentId: null, notes: null, refundableCents: 12900, refunds: [{ id: '70', amountCents: 1000, status: 'succeeded', reason: 'test', stillOwed: true, at: '2026-12-10T22:50:00Z' }] },
+  { id: '62', paidAt: '2026-12-09T15:00:00Z', amountCents: 6500, status: 'paid', method: 'cash', type: 'service', provider: 'manual', customerName: '=HYPERLINK("x")', appointmentId: '2', reference: '+SAMPLE', card: null, receiptUrl: null, feeCents: null, refundOfPaymentId: null, notes: 'Line one, "quoted"', refundableCents: 6500, refunds: [] },
+];
+const REPORT = { totals: { receivedCents: 20400, refundedCents: 1000, netCents: 19400, feesCents: 433, payments: 2, refunds: 1, rows: 3 }, items: ROWS, page: 1, pages: 1, total: 3, pageSize: 25, attention: [{ kind: 'refund_failed', id: '71', paymentId: '62', appointmentId: '2', amountCents: 500, at: '2026-12-10T10:00:00Z', text: 'Refund failed: card_declined' }], currency: 'usd', canRefund: true };
+
+async function mount({ report = REPORT, status, onAction } = {}) {
+  const requests = [];
+  let element;
+  const ctx = {
+    libs: { React, antd },
+    api: {
+      request: async (config) => {
+        requests.push(config);
+        if (status) throw Object.assign(new Error('denied'), { response: { status } });
+        if (config.url === 'paymentAdmin:report') return { data: { data: report } };
+        const out = onAction ? onAction(config) : {};
+        return { data: { data: out } };
+      },
+    },
+    render: (node) => {
+      element = node;
+    },
+  };
+  await new AsyncFunction('ctx', CODE)(ctx);
+  const view = render(element);
+  await settle();
+  return { view, requests };
+}
+
+test('loads this month from the report and shows the server totals and attention items', async () => {
+  const { requests } = await mount();
+  const q = requests[0];
+  assert.equal(q.url, 'paymentAdmin:report');
+  const from = new Date(q.data.from);
+  const to = new Date(q.data.to);
+  assert.equal(from.getDate(), 1, 'starts on the 1st (local time)');
+  assert.equal(from.getHours(), 0);
+  assert.equal(to.getDate(), 1, 'ends at the start of next month (exclusive)');
+  assert.equal(q.data.page, 1);
+  const totals = screen.getByLabelText('Totals for the selected range');
+  assert.ok(within(totals).getByText('$204.00'));
+  assert.ok(within(totals).getByText('−$10.00'));
+  assert.ok(within(totals).getByText('$194.00'));
+  assert.ok(within(totals).getByText('$4.33'));
+  assert.ok(screen.getByText('1 item needs attention'));
+  assert.ok(screen.getByText(/Refund failed: card_declined/));
+  assert.ok(screen.getByText('visa •••• 4242'));
+  assert.equal(screen.getAllByRole('button', { name: 'Refund' }).length, 2, 'only payments with something left to refund');
+});
+
+test('changing a filter asks the server again from page 1', async () => {
+  const { requests } = await mount();
+  const input = screen.getAllByLabelText('Payments or refunds').find((el) => el.getAttribute('role') === 'combobox');
+  fireEvent.mouseDown(input.closest('.ant-select-selector'));
+  await settle();
+  fireEvent.click(await screen.findByText('Refunds only'));
+  await settle(60);
+  const last = requests.filter((r) => r.url === 'paymentAdmin:report').pop();
+  assert.equal(last.data.kind, 'refunds');
+  assert.equal(last.data.page, 1);
+});
+
+test('search is sent to the server after typing stops', async () => {
+  const { requests } = await mount();
+  fireEvent.change(screen.getByLabelText('Search payments'), { target: { value: 'pay test' } });
+  await settle(500);
+  const last = requests.filter((r) => r.url === 'paymentAdmin:report').pop();
+  assert.equal(last.data.search, 'pay test');
+});
+
+test('CSV export asks for all rows and neutralises formula-like text', async () => {
+  let csv = null;
+  let downloadName = null;
+  global.Blob = class {
+    constructor(parts) {
+      csv = parts.join('');
+    }
+  };
+  global.URL.createObjectURL = () => 'blob:test';
+  global.URL.revokeObjectURL = () => {};
+  const click = window.HTMLAnchorElement.prototype.click;
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloadName = this.download;
+  };
+  try {
+    const { requests } = await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    await settle(80);
+    const call = requests.filter((r) => r.url === 'paymentAdmin:report').pop();
+    assert.equal(call.data.exportAll, true);
+    assert.equal(call.data.pageSize, 5000);
+    assert.match(downloadName, /^payments-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);
+    const lines = csv.replace(/^﻿/, '').split('\r\n');
+    assert.match(lines[0], /^Date,Customer,Amount,Status/);
+    assert.ok(lines[1].includes(',-10.00,refunded,'), 'amounts are plain numbers');
+    assert.ok(lines[3].includes(`"'=HYPERLINK(""x"")"`), 'formula-like customer name is prefixed and quoted');
+    assert.ok(lines[3].includes(",'+SAMPLE,"), 'formula-like reference is prefixed');
+    assert.ok(lines[3].includes('"Line one, ""quoted"""'));
+  } finally {
+    window.HTMLAnchorElement.prototype.click = click;
+  }
+});
+
+test('a refund from the overview needs a reason and the still-owed answer', async () => {
+  const { requests } = await mount({ onAction: () => ({ refundId: '9', status: 'pending' }) });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Refund' })[0]);
+  await settle();
+  const dialog = screen.getByRole('dialog');
+  assert.equal(within(dialog).getByLabelText('Refund amount').value, '129.00');
+  const ok = within(dialog).getByRole('button', { name: 'Refund through Stripe' });
+  fireEvent.change(within(dialog).getByLabelText('Refund reason'), { target: { value: 'Unhappy with service' } });
+  assert.equal(ok.disabled, true);
+  fireEvent.click(within(dialog).getByLabelText(/^No – lower what this appointment costs/));
+  fireEvent.click(ok);
+  await settle(60);
+  const call = requests.find((r) => r.url === 'paymentAdmin:refund');
+  assert.deepEqual({ ...call.data, idempotencyKey: undefined }, { paymentId: '60', amount: '129.00', reason: 'Unhappy with service', stillOwed: false, idempotencyKey: undefined });
+});
+
+test('roles the server refuses get a short notice instead of data', async () => {
+  await mount({ status: 403 });
+  assert.ok(screen.getByText('Only Admin and Manager can see the payments overview.'));
+});
+
+test('apply helper puts the overview block first and keeps every other block', () => {
+  const grid = { props: { rows: { r1: [['tbl']], r2: [['ctl']] }, sizes: { r1: [24], r2: [24] }, rowOrder: ['r1', 'r2'] } };
+  const out = layoutWithBlockFirst(grid, 'new');
+  assert.deepEqual(out.rowOrder[0], 'overview');
+  assert.deepEqual(out.rows.overview, [['new']]);
+  assert.deepEqual(out.rows.r1, [['tbl']]);
+  assert.deepEqual(out.rowOrder, ['overview', 'r1', 'r2']);
+  const again = layoutWithBlockFirst({ props: out }, 'new');
+  assert.deepEqual(again.rowOrder, ['overview', 'r1', 'r2'], 'idempotent');
+});

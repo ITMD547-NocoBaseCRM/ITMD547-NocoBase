@@ -94,9 +94,10 @@ export function registerPayments(app: Application, service: () => PaymentService
       getSettings: run((ctx) => s().getSettings(ctx)),
       updateSettings: run((ctx) => s().updateSettings(ctx, values(ctx))),
       refund: run((ctx) => s().refund(ctx, values(ctx))),
+      report: run((ctx) => s().report(ctx, values(ctx))),
     },
   });
-  app.acl.allow('paymentAdmin', ['getSettings', 'updateSettings', 'refund'], 'loggedIn');
+  app.acl.allow('paymentAdmin', ['getSettings', 'updateSettings', 'refund', 'report'], 'loggedIn');
 
   // Internal payment tables: never through the generic collection API (attempts hold checkout links, events and
   // audit rows are internal). Admin / Manager see their content through the actions above.

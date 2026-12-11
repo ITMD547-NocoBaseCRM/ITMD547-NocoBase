@@ -172,6 +172,26 @@ For Staff the server refuses the summary, and the panel renders nothing. Custome
 `/booking/paid`, which now says the payment was submitted and shows on the appointment once Stripe confirms it
 (the CRM sends no email for link payments).
 
+### Payments overview (Payments page; Admin and Manager)
+
+`scripts/ui/payments-management.js`, placed at the top of the Payments page by `yarn apply:payments-management`
+(idempotent; `--check` writes nothing; the existing payments table stays below it); tests: `yarn
+test:payments-management`. Data: `paymentAdmin:report` (Admin / Manager only; logic in `payments/report.ts`).
+- Date range (this month by default; today, this week, last month, last 30 days, custom; at most 400 days), payments
+  and/or refunds, status, method, Stripe or recorded manually, and search by customer name, email, phone, payment
+  reference, card last four, notes or id.
+- Totals over the whole filtered result: received, refunded, net, Stripe fees (as reported by Stripe). Received =
+  `paid` rows; refunds = negative `refunded` rows; older records that mark a refunded payment itself as `refunded`
+  with a positive amount count as received and refunded (net 0) and are listed as refunds. Pending and failed rows
+  are listed but not counted.
+- Needs attention (independent of the filters): refunds waiting for Stripe, failed refunds (last 30 days), paid
+  bookings in exception.
+- Table with date, customer, amount, status, method and card (brand and last four only), provider, reference, receipt
+  link; expanding a row shows the ids, fee, notes and refund history. **Refund** (same dialog and rules as the
+  appointment panel, including "still owed?") on payments with something left to refund.
+- **Export CSV**: up to 5,000 rows of the current filters; text cells that look like spreadsheet formulas are
+  prefixed with `'`.
+
 ### Refunds (`paymentAdmin:refund`, Admin and Manager only)
 
 - **Rules:** a reason is required, plus a submission key. At most the payment's remaining refundable amount, counting
@@ -316,10 +336,15 @@ Observed, not yet changed:
   `partially_paid` with $112.00 outstanding, and the front desk can collect the rest (cash or payment link).
 
 All online appointment payment flows have now been executed live in Stripe test mode.
+- Payments overview (added to the Payments page, above the existing table): December showed received $242.00 (6),
+  refunded $23.00 (4), net $219.00, fees $5.36, matching the test payments; 2026 showed 390 rows, 18 refunds (14 older
+  refunded sample payments + 4 refunds), net $25,913.00; search "SAMPLE-1001" found the one sample payment;
+  Receptionist and Staff get 403; an end date before the start date is refused (422). Tests: 45 server, 7 block.
+- Observed: the Stripe fee is missing on some online payments (the $15.00 link payment and the $28.00 deposit). The fee
+  is read right after the payment and Stripe may not have the balance transaction yet; a later retry is not built.
 
 ## 9. Not built yet (next phases)
 
-- Payments management page.
 - Memberships on Stripe Billing.
 - Package credits.
 - Customer Portal.

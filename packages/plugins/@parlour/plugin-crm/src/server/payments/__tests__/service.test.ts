@@ -14,10 +14,14 @@ const matches = (row: Row, filter: any = {}): boolean =>
   Object.entries(filter || {}).every(([k, cond]: [string, any]) => {
     const v = row[k];
     if (cond && typeof cond === 'object' && !(cond instanceof Date)) {
-      if ('$in' in cond) return cond.$in.includes(v);
+      if ('$in' in cond) return cond.$in.map(String).includes(String(v)); // the database compares ids as values
       if ('in' in cond) return cond.in.includes(v);
       if ('$ne' in cond) return v !== cond.$ne && !(cond.$ne === null && v === undefined);
-      if ('$lt' in cond) return v != null && new Date(v).getTime() < new Date(cond.$lt).getTime();
+      if ('$gte' in cond || '$lt' in cond) {
+        if (v == null) return false;
+        const t = new Date(v).getTime();
+        return (!('$gte' in cond) || t >= new Date(cond.$gte).getTime()) && (!('$lt' in cond) || t < new Date(cond.$lt).getTime());
+      }
       if ('$notIn' in cond) return !cond.$notIn.includes(v);
       return false;
     }
@@ -216,6 +220,49 @@ describe('studio payments', () => {
     expect(first.summary).toMatchObject({ paidCents: 3000, outstandingCents: 9000, paymentStatus: 'partially_paid' });
     const rest = await svc.recordManualPayment(deskCtx('receptionist'), { appointmentId: 1, amount: '90', confirmed: true, idempotencyKey: 'abcdefghijklmnop2' });
     expect(rest.summary).toMatchObject({ outstandingCents: 0, paymentStatus: 'paid' });
+  });
+});
+
+describe('payments report', () => {
+  const seed = () => {
+    tables.customers = [{ id: 7, firstName: 'Pay', lastName: 'Test', email: 'pay@example.com', phone: '312-555-0188' }, { id: 8, firstName: 'Rachel', lastName: 'Green', email: 'r@example.com', phone: '312-555-0106' }];
+    tables.payments.push(
+      { id: 60, appointmentId: 1, customerId: 7, amount: 139, status: 'paid', paymentMethod: 'onlineCard', paymentProvider: 'stripe', cardBrand: 'visa', cardLast4: '4242', processingFee: 4.33, paymentDate: '2026-12-10T21:22:00Z' },
+      { id: 61, appointmentId: 1, customerId: 7, amount: -10, status: 'refunded', paymentMethod: 'onlineCard', paymentProvider: 'stripe', refundOfPaymentId: 60, paymentDate: '2026-12-10T22:50:00Z' },
+      { id: 62, appointmentId: 2, customerId: 8, amount: 65, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-12-09T15:00:00Z' },
+      { id: 63, appointmentId: 3, customerId: 8, amount: 40, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-11-01T15:00:00Z' },
+    );
+    tables.paymentRefunds.push({ id: 70, paymentId: 60, appointmentId: 1, amountCents: 1000, status: 'succeeded', stillOwed: true, reason: 'test' }, { id: 71, paymentId: 62, appointmentId: 2, amountCents: 500, status: 'failed', failureReason: 'card_declined', createdAt: new Date() });
+  };
+  const range = { from: '2026-12-01T06:00:00Z', to: '2027-01-01T06:00:00Z' };
+
+  it('is for Admin and Manager only', async () => {
+    const { svc } = makeService();
+    seed();
+    await expect(svc.report(deskCtx('receptionist'), range)).rejects.toMatchObject({ status: 403 });
+    await expect(svc.report(deskCtx('staff'), range)).rejects.toMatchObject({ status: 403 });
+    await expect(svc.report(deskCtx('manager'), range)).resolves.toBeTruthy();
+  });
+
+  it('lists the range with totals, names, refundable amounts and attention items', async () => {
+    const { svc } = makeService();
+    seed();
+    const r = await svc.report(deskCtx('admin'), range);
+    expect(r.items.map((x: any) => x.id)).toEqual(['61', '60', '62']); // November row is outside the range
+    expect(r.totals).toMatchObject({ receivedCents: 20400, refundedCents: 1000, netCents: 19400, feesCents: 433 });
+    const stripeRow = r.items.find((x: any) => x.id === '60');
+    expect(stripeRow).toMatchObject({ customerName: 'Pay Test', card: 'visa •••• 4242', refundableCents: 12900 });
+    expect(r.items.find((x: any) => x.id === '62').refundableCents).toBe(6500); // a failed refund does not count
+    expect(r.attention.map((a: any) => a.kind)).toEqual(['refund_failed']);
+  });
+
+  it('searches by customer name, email and phone, and rejects bad dates', async () => {
+    const { svc } = makeService();
+    seed();
+    expect((await svc.report(deskCtx('admin'), { ...range, search: 'rachel' })).items.map((x: any) => x.id)).toEqual(['62']);
+    expect((await svc.report(deskCtx('admin'), { ...range, search: 'pay@example.com' })).items.map((x: any) => x.id)).toEqual(['61', '60']);
+    expect((await svc.report(deskCtx('admin'), { ...range, search: '555-0106' })).items.map((x: any) => x.id)).toEqual(['62']);
+    await expect(svc.report(deskCtx('admin'), { from: 'x', to: 'y' })).rejects.toMatchObject({ status: 422, code: 'query' });
   });
 });
 
