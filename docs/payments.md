@@ -240,6 +240,14 @@ Stripe retries, and the membership is cancelled after the last failed retry; mem
 - **Expiry:** the sweep marks purchases past `expiresAt` as expired; their unused credits cannot be used.
 - Staff get 403 on every `packageCredits:*` action; only Admin and Manager can change the setup.
 
+### Revenue breakdown (Statistics → Earnings; Admin and Manager)
+
+- `paymentAdmin:revenue` (`payments/revenue.ts`) takes a preset (`thisMonth`, `lastMonth`, `last3`, `thisYear`) or business dates `start`/`end` (at most 366 days). The salon time zone and currency come from system settings (`bwBusinessHours.timeZone`, default America/Chicago; `bwStatistics.currency`, default USD). It returns amounts and counts only: totals (received, refunded, net, Stripe fees, fees not known yet, net after fees), net by category (services and deposits, tips, memberships, packages, other), by payment method (card online, card at the desk, cash, mobile payment, bank transfer, other), and per day (ranges up to 62 days) or per month. Receptionist and Staff get 403.
+- **One money rule** (`moneyOf`), used by this breakdown, the Payments overview totals and the Statistics blocks: `paid` positive = received; type `refund` or a negative amount (status `paid` or `refunded`) = money returned; an older `refunded` positive payment = received and returned (net 0); `pending` / `failed` = no money. A refund is counted under the category and method of the payment it returns (`refundOfPaymentId`), else its own links.
+- **Fixes (Dec 11, 2026):** the Statistics blocks (`BW-STATS`, 7 blocks: Earnings, Client Retention and Staff Performance tabs) counted Stripe and desk refunds (`refunded`, negative) as 0, so earnings stayed too high after a refund; their `bwContribution` now follows the rule above (`yarn apply:revenue-breakdown`; originals in `scripts/backups/statistics-blocks.backup.json`). The Payments overview counted the 5 older sample refund rows (`paid`, type refund, +$100 in total) as money received; they now count, show as Refund with a negative amount, and offer no Refund button.
+- UI: `scripts/ui/revenue-breakdown.js` (marker `BW-REVENUE breakdown`), a card below the earnings chart: range presets, five totals, ranked one-hue bars by category and method (hover or focus for received / refunded / net), and a table by day or month. The block reads nothing but `paymentAdmin:revenue`; for other roles it renders nothing.
+- Known issue, not changed: the existing earnings chart groups payments by hour with `X-Timezone: +00:00`, but the app sends the browser's offset instead, so hours come back in Central Time and are shifted again; payments between midnight and 6 a.m. appear on the previous day in that chart (totals of whole months are not affected unless such a payment falls on the range boundary). The revenue breakdown places them correctly.
+
 ### Refunds (`paymentAdmin:refund`, Admin and Manager only)
 
 - **Rules:** a reason is required, plus a submission key. At most the payment's remaining refundable amount, counting
@@ -408,11 +416,22 @@ All online appointment payment flows have now been executed live in Stripe test 
 - Live: on restart the server created `packagePurchases`, `packageCreditUses`, `paymentAttempts.packagePurchaseId`, `payments.packagePurchaseId`, `services.packageCreditServiceIds`, `services.packageValidityMonths`.
 - Live role checks: Receptionist summary 200, setup change 403, selling a package that is not set up 422; Staff 403 on summary, sell and setup.
 - Packages panel placed in the Customer Profile drawer (block `at7ihtjk3xq`) and shows "No package is ready to sell yet"; the 5 appointment payment blocks run panel v3.
-- Not yet run live: a sale, using / giving back a credit and a package refund, because no package has its services chosen yet.
+- Setup (owner's choice): "Black Friday 3 Lash Lifts" ($299, 3 sessions) covers Korean Lash Lift and Lash lift and Tint, valid 12 months. Payment Settings shows it as Ready with validity 12; the other four packages show Not set up.
+- Payment-link sale to the test customer "Pay Test", paid by the owner with Stripe test card 4242: purchase active, 3 credits, expires Dec 11, 2027; one `payments` row ($299, type package, Visa 4242, receipt, Stripe fee $8.97 filled in by the sweep).
+- Test appointment (Korean Lash Lift, $115, Sandra, Dec 21; booked into a test shift noted TEST, both cancelled afterwards): credit offered; Staff use 403; use → covered $115, outstanding $0, status paid, 2 credits left, no payment row for the appointment; second click returned the same use (duplicate).
+- Give back without a reason 422; with a reason → 3 credits. Used again → 2; cancelling the appointment returned it automatically ("Appointment cancelled") → 3.
+- Refund of the full $299 (Admin, test mode): refund succeeded, a −$299 refund row, purchase Refunded with 0 credits; using a credit from it afterwards 409.
+- Payments overview for Dec 11–12 (Pay Test): package $299 and refund −$299 each appear once. The customer profile Packages panel shows the purchase as Refunded with 2 history entries.
+
+### Revenue breakdown (December 11, 2026)
+
+- Server tests (container copy, vitest): 74/74, including `revenue.test.ts` (money rule, categories, refunds attributed to the original, salon-calendar ranges across daylight saving) and the revenue and older-refund cases in `service.test.ts` / `report.test.ts`. Panel tests: `test:revenue-breakdown` 7/7, `payments-management` 10/10.
+- Live: breakdown and Payments overview agree for December 1–11 (received $590.00, refunded $322.00, net $268.00, Stripe fees $17.90) and for all of 2026 (net $25,762.00); the fixed earnings chart shows the same December totals. Receptionist and Staff get 403.
+- December by category: services and deposits $219.00, memberships $49.00, packages $0.00 (the $299 test sale and its refund); by method: card online $246.00, cash $22.00.
+- Added on the three Earnings tabs (blocks `p7svm966cac`, `i9din61p36f`, `1z3eera0k0b`); refund rule fixed in 7 Statistics blocks.
 
 ## 9. Not built yet (next phases)
 
-- Customer Portal.
 - Stripe Terminal (no hardware; simulated readers in test mode).
-- Revenue statistics breakdown, dispute table, scheduled reconciliation of fees and payouts.
+- Customer Portal (skipped for now), dispute table, scheduled reconciliation of fees and payouts.
 - Tips and taxes (none are approved).
