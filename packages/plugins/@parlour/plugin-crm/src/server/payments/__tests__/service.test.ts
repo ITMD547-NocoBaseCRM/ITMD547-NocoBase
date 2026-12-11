@@ -28,7 +28,7 @@ const matches = (row: Row, filter: any = {}): boolean =>
     return String(v) === String(cond);
   });
 const wrap = (r: Row | undefined) => (r ? { ...r, get: (k?: any) => (typeof k === 'string' ? r[k] : { ...r }) } : null);
-const unique: Record<string, string[]> = { paymentWebhookEvents: ['eventKey'], paymentAttempts: ['idempotencyKey'], paymentRefunds: ['idempotencyKey'], payments: ['idempotencyKey'], customerMemberships: ['providerSubscriptionId'] };
+const unique: Record<string, string[]> = { paymentWebhookEvents: ['eventKey'], paymentAttempts: ['idempotencyKey'], paymentRefunds: ['idempotencyKey'], payments: ['idempotencyKey'] }; // no unique index on customerMemberships here: the service itself must not duplicate
 
 function repo(name: string) {
   const t = () => (tables[name] ||= []);
@@ -377,6 +377,27 @@ describe('memberships on Stripe Billing', () => {
     tables.customerMemberships.push({ id: 40, customerId: 7, membershipId: 1, status: 'active', billingMode: 'manual' });
     await expect(svc.memberships.setCancel(deskCtx('manager'), { customerMembershipId: 40 }, true)).rejects.toMatchObject({ code: 'manual' });
     await expect(svc.memberships.setCancel(deskCtx('staff'), { customerMembershipId: m.id }, true)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('simultaneous Stripe events for one new subscription create one membership and one payment', async () => {
+    const { svc } = makeService();
+    seed();
+    const link = await svc.memberships.createLink(deskCtx('receptionist'), { customerId: 7, membershipId: 1 });
+    stripe.subs.sub_1 = sub(link.attemptId);
+    stripe.sessions[`cs_m_${link.attemptId}`] = { id: `cs_m_${link.attemptId}`, status: 'complete', paymentStatus: 'paid', mode: 'subscription', subscriptionId: 'sub_1', livemode: false, metadata: { attemptId: link.attemptId, purpose: 'membership_signup' } };
+    stripe.invoices.in_1 = { id: 'in_1', status: 'paid', amountPaid: 4900, amountDue: 4900, currency: 'usd', subscriptionId: 'sub_1', paymentIntentId: 'pi_m1', billingReason: 'subscription_create', attemptCount: 1, nextPaymentAttempt: null, periodStart: PERIOD_START, periodEnd: PERIOD_END, livemode: false };
+    // Slow Stripe reads so the three handlers overlap, as they do live.
+    const slow = (fn: any) => async (...a: any[]) => { await new Promise((r) => setTimeout(r, 5)); return fn(...a); };
+    stripe.retrieveSubscription.mockImplementation(slow(async (id: string) => stripe.subs[id]));
+    await Promise.all([
+      svc.handleWebhook(event('evt_c1', 'checkout.session.completed', { id: `cs_m_${link.attemptId}` }), 'good'),
+      svc.handleWebhook(event('evt_c2', 'customer.subscription.created', { id: 'sub_1' }), 'good'),
+      svc.handleWebhook(event('evt_c3', 'invoice.paid', { id: 'in_1' }), 'good'),
+      svc.handleWebhook(event('evt_c4', 'customer.subscription.updated', { id: 'sub_1' }), 'good'),
+    ]);
+    stripe.retrieveSubscription.mockImplementation(async (id: string) => stripe.subs[id]);
+    expect(tables.customerMemberships).toHaveLength(1);
+    expect(tables.payments.filter((p: any) => p.paymentType === 'membership')).toHaveLength(1);
   });
 
   it('subscriptions not created by the CRM are ignored (no membership, no payment)', async () => {

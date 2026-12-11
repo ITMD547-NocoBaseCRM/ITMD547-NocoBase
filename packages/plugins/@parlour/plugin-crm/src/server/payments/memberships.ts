@@ -56,6 +56,23 @@ type Svc = {
 };
 
 export class MembershipBilling {
+  // Stripe sends checkout.session.completed, customer.subscription.created and invoice.paid at the same moment; the
+  // server handles them in parallel. One membership per subscription (and one payment per invoice) is guaranteed by
+  // running the "find or create" for the same subscription / invoice one at a time in this process.
+  private readonly locks = new Map<string, Promise<any>>();
+
+  private async serial<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const previous = this.locks.get(key) || Promise.resolve();
+    const next = previous.catch(() => undefined).then(run);
+    const tail = next.catch(() => undefined);
+    this.locks.set(key, tail);
+    try {
+      return await next;
+    } finally {
+      if (this.locks.get(key) === tail) this.locks.delete(key);
+    }
+  }
+
   constructor(
     private readonly app: Application,
     private readonly svc: Svc,
@@ -195,6 +212,10 @@ export class MembershipBilling {
 
   /** The membership for a subscription, created from its metadata the first time (webhooks can arrive in any order). */
   async ensureMembership(subscriptionId: string) {
+    return this.serial(`sub:${subscriptionId}`, () => this.findOrCreateMembership(subscriptionId));
+  }
+
+  private async findOrCreateMembership(subscriptionId: string) {
     const existing = plain(await this.repo('customerMemberships').findOne({ filter: { providerSubscriptionId: subscriptionId } }));
     if (existing) return existing;
     const provider = this.svc.provider();
@@ -282,6 +303,10 @@ export class MembershipBilling {
     if (!m) return false;
     await this.onSubscriptionChanged(inv.subscriptionId);
     if (inv.status !== 'paid' || inv.amountPaid <= 0) return true; // e.g. the $0 invoice that starts a trial
+    return this.serial(`inv:${inv.id}`, () => this.recordInvoicePayment(inv, m));
+  }
+
+  private async recordInvoicePayment(inv: any, m: any) {
     const key = `invoice-${inv.id}`;
     const dup = plain(await this.repo('payments').findOne({ filter: { idempotencyKey: key } }));
     if (dup) return true;

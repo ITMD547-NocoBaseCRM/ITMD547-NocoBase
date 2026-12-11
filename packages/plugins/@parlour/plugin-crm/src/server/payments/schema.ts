@@ -150,7 +150,12 @@ export async function ensurePaymentSchema(app: Application) {
     await addMissingFields(app, 'customerMemberships', CUSTOMER_MEMBERSHIP_FIELDS);
     const t = db.getCollection('customerMemberships').quotedTableName();
     // One CRM membership per Stripe subscription.
-    await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS customer_memberships_subscription_uq ON ${t} ("providerSubscriptionId") WHERE "providerSubscriptionId" IS NOT NULL`);
+    try {
+      await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS customer_memberships_subscription_uq ON ${t} ("providerSubscriptionId") WHERE "providerSubscriptionId" IS NOT NULL`);
+    } catch (error: any) {
+      // e.g. duplicates already present: the service still serialises creation, but say so.
+      app.logger.warn('payments: could not create the unique index on customerMemberships.providerSubscriptionId', { error: error?.message });
+    }
   }
   if (db.getCollection('memberships')) await addMissingFields(app, 'memberships', MEMBERSHIP_PLAN_FIELDS);
 }
