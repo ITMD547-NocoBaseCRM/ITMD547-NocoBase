@@ -378,8 +378,19 @@ All online appointment payment flows have now been executed live in Stripe test 
   refunded $23.00 (4), net $219.00, fees $5.36, matching the test payments; 2026 showed 390 rows, 18 refunds (14 older
   refunded sample payments + 4 refunds), net $25,913.00; search "SAMPLE-1001" found the one sample payment;
   Receptionist and Staff get 403; an end date before the start date is refused (422). Tests: 45 server, 7 block.
+- Memberships (Stripe test mode, 2026-12-11): the receptionist API listed the three plans for the test customer (Staff
+  403). A Silver Glow link ($49.00/month) was paid with 4242: Stripe created the product, monthly price and
+  subscription; the membership is active, billed by Stripe, since 2026-12-11, next charge 2027-01-11; one $49.00
+  membership payment (Visa ·4242, fee $1.72, receipt) linked to it, also listed on the Payments page. **Bug found
+  live:** Stripe's simultaneous events created three membership records for the one subscription (the payment was
+  recorded once). Fixed (find-or-create runs one at a time per subscription; regression test fails without the fix);
+  the two duplicates were deleted with the owner's approval. The unique index on `providerSubscriptionId` could not
+  be created while they existed; it is created on the next server start. "Cancel at end of month" in the profile
+  panel set cancel_at_period_end on Stripe (panel: Cancels at period end · Ends Jan 11, 2027, still active);
+  "Keep membership" undid it (Next charge Jan 11, 2027).
 - Observed: the Stripe fee is missing on some online payments (the $15.00 link payment and the $28.00 deposit). The fee
-  is read right after the payment and Stripe may not have the balance transaction yet; a later retry is not built.
+  is read right after the payment and Stripe may not have the balance transaction yet. Since the membership work, the
+  backup check retries missing fees every minute for a week.
 
 ## 9. Not built yet (next phases)
 
