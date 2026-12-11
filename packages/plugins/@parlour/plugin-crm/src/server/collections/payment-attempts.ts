@@ -33,5 +33,8 @@ export default defineCollection({
     { type: 'string', name: 'exceptionReason' },
     { type: 'string', name: 'lastError' },
     { type: 'integer', name: 'syncFailures', defaultValue: 0 },
+    // Membership sign-up links (purpose membership_signup): the plan, and the manual membership being switched.
+    { type: 'bigInt', name: 'membershipPlanId' },
+    { type: 'bigInt', name: 'convertsMembershipId' },
   ],
 });

@@ -199,6 +199,37 @@ from the appointment's Payments panel (or by Stripe); the removed blocks are in
 - **Export CSV**: up to 5,000 rows of the current filters; text cells that look like spreadsheet formulas are
   prefixed with `'`.
 
+### Memberships on Stripe Billing (`payments/memberships.ts`)
+
+Owner decisions (2026-12-10): the desk sends a link (no public sign-up page); cancelling stops future charges and
+benefits continue to the end of the paid month, with no refund; a failed monthly charge pauses the membership while
+Stripe retries, and the membership is cancelled after the last failed retry; members set up by hand stay manual.
+
+- **Plans** are the existing `memberships` rows (name, `monthlyPrice`, active). The first link for a plan creates a
+  Stripe Product and a monthly Price (`memberships.providerProductId` / `providerPriceId`). If the plan's price
+  changes, the next link creates a new Price; existing subscribers keep the price they agreed to.
+- **Link** (`membershipBilling:createLink`, Receptionist / Manager / Admin): a Stripe Checkout in subscription mode,
+  card only, valid 24 h; a new link replaces the customer's older one. Refused if the customer already has a
+  membership billed by Stripe (cancel it first to change plans). A **manual member switching** keeps their record
+  (same plan) or has it ended (different plan); if they have paid up to a renewal date at least 2 days ahead, the
+  first Stripe charge is on that date (no double charge).
+- **Recording**: Checkout completion, `customer.subscription.*` and `invoice.paid` all lead to the same membership
+  (one per subscription, unique index). Each paid invoice is one `payments` row: `paymentType` membership,
+  `onlineCard`, provider stripe, linked by `customerMembershipId`, with the card brand / last four, receipt and fee
+  filled from Stripe. Membership payments appear on the Payments page and can be refunded like other card payments.
+- **Status**: Stripe active/trialing = active; past_due/unpaid = paused (with `lastPaymentFailedAt`, and Admin /
+  Manager get "Membership payment failed"); canceled = cancelled with `endDate`. `renewalDate` follows Stripe's
+  current period end; `cancelAtPeriodEnd` shows a pending cancellation (`membershipBilling:cancel` / `resume`).
+- **Customer profile panel** "Membership billing" (`scripts/ui/customer-membership-billing.js`,
+  `yarn apply:membership-billing`, tests `yarn test:membership-billing`): memberships with plan, status, billing
+  (Automatic / Paid at the desk), next charge or end date, failed-payment notice; create a link (plan + monthly
+  price, confirmation, link shown once with Copy); Cancel at end of month / Keep membership. Hidden for Staff.
+- **Stripe Dashboard (sandbox, then live)**: Billing → Revenue recovery → Retries: keep Smart Retries, and set
+  "If all retries for a payment fail" to **cancel the subscription**. Customer emails: turn on emails for failed
+  payments (so the customer can update the card) and successful payments / receipts if wanted.
+- **Not built**: a public sign-up page, proration on plan changes (change = cancel + new link), pausing collection
+  on request, membership benefits usage tracking.
+
 ### Refunds (`paymentAdmin:refund`, Admin and Manager only)
 
 - **Rules:** a reason is required, plus a submission key. At most the payment's remaining refundable amount, counting
@@ -239,7 +270,7 @@ Staff never receive `payments`, `paymentStatus`, prices or spend totals (financi
 
 1. Install the SDK (§2) and add `STRIPE_SECRET_KEY=sk_test_…` to `.env`.
 2. Install the Stripe CLI, then run `stripe login` and
-   `stripe listen --forward-to localhost:13000/api/stripe/webhook --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,charge.refunded,refund.created,refund.updated,refund.failed,charge.dispute.created,charge.dispute.updated,charge.dispute.closed`
+   `stripe listen --forward-to localhost:13000/api/stripe/webhook --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,charge.refunded,refund.created,refund.updated,refund.failed,charge.dispute.created,charge.dispute.updated,charge.dispute.closed,invoice.paid,invoice.payment_failed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted`
    (current Stripe CLI versions require `--events`; these are the events the CRM handles). Copy the printed `whsec_…` into
    `STRIPE_WEBHOOK_SECRET`.
 3. Restart the server. Settings → Payment Settings shows **Connected · Test mode**. Switch on "Accept online payments".
@@ -352,7 +383,6 @@ All online appointment payment flows have now been executed live in Stripe test 
 
 ## 9. Not built yet (next phases)
 
-- Memberships on Stripe Billing.
 - Package credits.
 - Customer Portal.
 - Stripe Terminal (no hardware; simulated readers in test mode).

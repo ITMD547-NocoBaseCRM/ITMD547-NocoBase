@@ -37,6 +37,7 @@ export function PaidPage({ apiBase }: { apiBase: string }) {
   const params = new URLSearchParams(window.location.search);
   const ref = (params.get('ref') || '').toUpperCase().slice(0, 12);
   const cancelled = params.get('cancelled') === '1';
+  const membership = params.get('membership') === '1';
   const { token, manageUrl } = useMemo(() => readToken(ref), [ref]);
   const headers = useMemo(() => (token ? { [TOKEN_HEADER]: token } : ({} as Record<string, string>)), [token]);
   const [status, setStatus] = useState<Status | null>(null);
@@ -111,7 +112,14 @@ export function PaidPage({ apiBase }: { apiBase: string }) {
   const receipt = p?.payments.find((x) => x.status === 'paid' && x.receiptUrl)?.receiptUrl || null;
 
   let body: React.ReactNode;
-  if (!token) {
+  if (!token && membership) {
+    // Membership sign-up links sent by the salon (Stripe subscription Checkout).
+    body = cancelled ? (
+      <><h1 ref={heading} tabIndex={-1}>Membership not set up</h1><p className="bwb-lead">Nothing was charged. You can go back to the link you received to try again.</p></>
+    ) : (
+      <><h1 ref={heading} tabIndex={-1}>Thank you!</h1><p className="bwb-lead">Your membership is being set up. The salon sees it as soon as Stripe confirms it, usually within a minute. Stripe charges the card every month until you cancel; ask the salon to cancel at any time.</p></>
+    );
+  } else if (!token) {
     body = cancelled ? (
       <><h1 ref={heading} tabIndex={-1}>Payment not completed</h1><p className="bwb-lead">Nothing was charged. You can go back to the payment link you received to try again.</p></>
     ) : (

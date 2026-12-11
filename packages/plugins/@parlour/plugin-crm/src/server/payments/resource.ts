@@ -99,6 +99,18 @@ export function registerPayments(app: Application, service: () => PaymentService
   });
   app.acl.allow('paymentAdmin', ['getSettings', 'updateSettings', 'refund', 'report'], 'loggedIn');
 
+  // Memberships on Stripe Billing (customer profile panel). Roles are checked in the service.
+  app.resourceManager.define({
+    name: 'membershipBilling',
+    actions: {
+      summary: run((ctx) => s().memberships.summary(ctx, values(ctx).customerId)),
+      createLink: run((ctx) => s().memberships.createLink(ctx, values(ctx))),
+      cancel: run((ctx) => s().memberships.setCancel(ctx, values(ctx), true)),
+      resume: run((ctx) => s().memberships.setCancel(ctx, values(ctx), false)),
+    },
+  });
+  app.acl.allow('membershipBilling', ['summary', 'createLink', 'cancel', 'resume'], 'loggedIn');
+
   // Internal payment tables: never through the generic collection API (attempts hold checkout links, events and
   // audit rows are internal). Admin / Manager see their content through the actions above.
   app.acl.use(

@@ -43,6 +43,21 @@ const APPOINTMENT_FIELDS: any[] = [
     },
   },
 ];
+// Memberships on Stripe Billing (memberships.ts). Manual memberships keep billingMode 'manual'.
+const CUSTOMER_MEMBERSHIP_FIELDS: any[] = [
+  {
+    name: 'billingMode', type: 'string', interface: 'select', defaultValue: 'manual',
+    uiSchema: { type: 'string', title: 'Billing', 'x-component': 'Select', enum: [{ value: 'manual', label: 'Paid at the desk' }, { value: 'stripe', label: 'Automatic (Stripe)', color: 'blue' }] },
+  },
+  str('providerSubscriptionId', 'Stripe subscription'),
+  str('providerCustomerId', 'Stripe customer'),
+  str('billingStatus', 'Stripe billing status'),
+  { name: 'currentPeriodEnd', type: 'date', interface: 'datetime', uiSchema: { type: 'string', title: 'Paid until', 'x-component': 'DatePicker', 'x-component-props': { showTime: true } } },
+  { name: 'cancelAtPeriodEnd', type: 'boolean', interface: 'checkbox', defaultValue: false, uiSchema: { type: 'boolean', title: 'Ends at period end', 'x-component': 'Checkbox' } },
+  { name: 'lastPaymentFailedAt', type: 'date', interface: 'datetime', uiSchema: { type: 'string', title: 'Last failed payment', 'x-component': 'DatePicker', 'x-component-props': { showTime: true } } },
+];
+const MEMBERSHIP_PLAN_FIELDS: any[] = [str('providerProductId', 'Stripe product'), str('providerPriceId', 'Stripe price')];
+
 // New options on existing select fields (existing options are kept as they are).
 const ENUM_ADDITIONS: Record<string, Record<string, any[]>> = {
   payments: {
@@ -131,4 +146,11 @@ export async function ensurePaymentSchema(app: Application) {
     app.logger.warn('payments: the payments collection was not found; payment recording is unavailable.');
   }
   if (db.getCollection('appointments')) await addMissingFields(app, 'appointments', APPOINTMENT_FIELDS);
+  if (db.getCollection('customerMemberships')) {
+    await addMissingFields(app, 'customerMemberships', CUSTOMER_MEMBERSHIP_FIELDS);
+    const t = db.getCollection('customerMemberships').quotedTableName();
+    // One CRM membership per Stripe subscription.
+    await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS customer_memberships_subscription_uq ON ${t} ("providerSubscriptionId") WHERE "providerSubscriptionId" IS NOT NULL`);
+  }
+  if (db.getCollection('memberships')) await addMissingFields(app, 'memberships', MEMBERSHIP_PLAN_FIELDS);
 }

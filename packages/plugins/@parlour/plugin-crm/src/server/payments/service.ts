@@ -6,6 +6,7 @@ import { StripeConfig, publicConfig, readStripeConfig } from './config';
 import { formatCents, fromCents, toCents } from './money';
 import { PaymentSettings, bookingOptions, readPaymentSettings, validateSettings } from './policy';
 import { PaymentProvider, ProviderCheckoutState, StripeProvider, loadStripeSdk } from './provider';
+import { MEMBERSHIP_PURPOSE, MembershipBilling } from './memberships';
 import { ReportQueryError, filterRows, pageOf, parseReportQuery, toReportRow, totalsOf } from './report';
 import { canMoveAttempt, checkoutOutcome, refundOutcome, summarize } from './status';
 
@@ -41,6 +42,7 @@ export class PaymentService {
   readonly config: StripeConfig = readStripeConfig();
   private providerInstance: PaymentProvider | null | undefined;
   private sweeping = false;
+  private membershipBilling?: MembershipBilling;
 
   constructor(private readonly app: Application) {}
 
@@ -54,6 +56,14 @@ export class PaymentService {
 
   private model(name: string): any {
     return this.db.getModel(name);
+  }
+
+  /** Memberships on Stripe Billing (see memberships.ts). */
+  get memberships(): MembershipBilling {
+    if (!this.membershipBilling) {
+      this.membershipBilling = new MembershipBilling(this.app, this as any, { desk: DESK_ROLES, finance: FINANCE_ROLES }, (code, message, status) => new PaymentError(code, message, status));
+    }
+    return this.membershipBilling;
   }
 
   // ------------------------------------------------------------------ configuration
@@ -264,6 +274,7 @@ export class PaymentService {
    * retrieval; it must match the attempt (amount, currency, environment, reference) or it is flagged, never recorded.
    */
   async confirmFromSession(state: ProviderCheckoutState) {
+    if (state.mode === 'subscription' || state.metadata?.purpose === MEMBERSHIP_PURPOSE) return this.memberships.onCheckoutComplete(state);
     if (checkoutOutcome({ status: state.status, payment_status: state.paymentStatus }) !== 'paid') return { recorded: false, reason: 'not_paid' };
     const attemptId = state.metadata?.attemptId;
     const attempt0 = plain(attemptId ? await this.repo('paymentAttempts').findOne({ filterByTk: attemptId }) : await this.repo('paymentAttempts').findOne({ filter: { providerCheckoutId: state.id } }));
@@ -361,7 +372,7 @@ export class PaymentService {
     return null;
   }
 
-  private async enrichPayment(paymentId: any, paymentIntentId: string | null) {
+  async enrichPayment(paymentId: any, paymentIntentId: string | null) {
     const provider = this.provider();
     if (!provider || !paymentIntentId || !paymentId) return;
     const d = await provider.paymentDetails(paymentIntentId);
@@ -458,6 +469,10 @@ export class PaymentService {
       case 'checkout.session.async_payment_succeeded': {
         // Re-read from Stripe instead of trusting the payload's state.
         const state = await provider.retrieveCheckoutSession(obj.id);
+        if (state.mode === 'subscription') {
+          await this.memberships.onCheckoutComplete(state);
+          return true;
+        }
         if (checkoutOutcome({ status: state.status, payment_status: state.paymentStatus }) !== 'paid') return true; // async method still processing
         await this.confirmFromSession(state);
         return true;
@@ -467,13 +482,22 @@ export class PaymentService {
         const attempt = plain(await this.repo('paymentAttempts').findOne({ filter: { providerCheckoutId: obj.id } }));
         if (!attempt) return false;
         const state = await provider.retrieveCheckoutSession(obj.id);
-        if (checkoutOutcome({ status: state.status, payment_status: state.paymentStatus }) === 'paid') {
+        if (state.mode === 'subscription' ? state.status === 'complete' : checkoutOutcome({ status: state.status, payment_status: state.paymentStatus }) === 'paid') {
           await this.confirmFromSession(state);
           return true;
         }
         await this.releaseAttempt(attempt.id, event.type === 'checkout.session.expired' ? 'expired' : 'failed', event.type);
         return true;
       }
+      // Memberships (Stripe Billing): payments, failures and subscription changes.
+      case 'invoice.paid':
+        return this.memberships.onInvoicePaid(obj.id);
+      case 'invoice.payment_failed':
+        return this.memberships.onInvoiceFailed(obj.id);
+      case 'customer.subscription.created':
+      case 'customer.subscription.updated':
+      case 'customer.subscription.deleted':
+        return this.memberships.onSubscriptionChanged(obj.id);
       case 'refund.created':
       case 'refund.updated':
       case 'refund.failed': {
@@ -756,6 +780,15 @@ export class PaymentService {
             continue;
           }
           const state = await this.provider()!.retrieveCheckoutSession(a.providerCheckoutId);
+          if (a.purpose === MEMBERSHIP_PURPOSE) {
+            // Membership links: finished on Stripe = complete (a switch with a later first charge has nothing to pay now).
+            if (state.status === 'complete') await this.memberships.onCheckoutComplete(state);
+            else {
+              if (state.status === 'open') await this.provider()!.expireCheckoutSession(a.providerCheckoutId).catch(() => undefined);
+              await this.releaseAttempt(a.id, 'expired', 'membership link expired');
+            }
+            continue;
+          }
           const outcome = checkoutOutcome({ status: state.status, payment_status: state.paymentStatus });
           if (outcome === 'paid') await this.confirmFromSession(state);
           else {
@@ -772,6 +805,12 @@ export class PaymentService {
       }
       const pending = (await this.repo('paymentRefunds').find({ filter: { status: 'pending', provider: 'stripe', providerRefundId: { $ne: null }, createdAt: { $lt: new Date(Date.now() - 5 * 60_000) } }, limit: 20 })).map(plain);
       for (const r of pending) await this.syncRefund(r.providerRefundId).catch(() => undefined);
+      // Stripe fees are often not available yet when a payment is recorded: look again for a week.
+      const noFee = (await this.repo('payments').find({
+        filter: { paymentProvider: 'stripe', status: 'paid', processingFee: { $eq: null }, providerPaymentIntentId: { $ne: null }, createdAt: { $lt: new Date(Date.now() - 2 * 60_000), $gte: new Date(Date.now() - 7 * 86400000) } },
+        limit: 10,
+      })).map(plain);
+      for (const p of noFee) await this.enrichPayment(p.id, p.providerPaymentIntentId).catch(() => undefined);
     } finally {
       this.sweeping = false;
     }

@@ -68,6 +68,8 @@
     "test:appointment-payments": "node --test --test-concurrency=1 scripts/appointment-payments.test.js",
     "apply:payments-management": "node scripts/apply-payments-management.js",
     "test:payments-management": "node --test --test-concurrency=1 scripts/payments-management.test.js",
+    "apply:membership-billing": "node scripts/apply-customer-membership-billing.js",
+    "test:membership-billing": "node --test --test-concurrency=1 scripts/customer-membership-billing.test.js",
     "apply:appointment-date": "node scripts/apply-appointment-date.js",
     "apply:rbac": "node scripts/apply-rbac.js",
     "apply:employee-onboarding": "node scripts/apply-employee-onboarding.js",

@@ -28,7 +28,7 @@ const matches = (row: Row, filter: any = {}): boolean =>
     return String(v) === String(cond);
   });
 const wrap = (r: Row | undefined) => (r ? { ...r, get: (k?: any) => (typeof k === 'string' ? r[k] : { ...r }) } : null);
-const unique: Record<string, string[]> = { paymentWebhookEvents: ['eventKey'], paymentAttempts: ['idempotencyKey'], paymentRefunds: ['idempotencyKey'], payments: ['idempotencyKey'] };
+const unique: Record<string, string[]> = { paymentWebhookEvents: ['eventKey'], paymentAttempts: ['idempotencyKey'], paymentRefunds: ['idempotencyKey'], payments: ['idempotencyKey'], customerMemberships: ['providerSubscriptionId'] };
 
 function repo(name: string) {
   const t = () => (tables[name] ||= []);
@@ -77,6 +77,14 @@ const stripe = {
   paymentDetails: vi.fn(async () => ({ chargeId: 'ch_1', receiptUrl: 'https://pay.stripe.com/receipts/x', feeCents: 59, cardBrand: 'visa', cardLast4: '4242' })),
   createRefund: vi.fn(async ({ amountCents }: any) => ({ id: `re_${amountCents}`, status: 'pending', amount: amountCents, paymentIntentId: 'pi_1', failureReason: null })),
   retrieveRefund: vi.fn(async (id: string) => ({ id, status: 'succeeded', amount: 0, paymentIntentId: 'pi_1', failureReason: null })),
+  // memberships
+  subs: {} as Record<string, any>,
+  invoices: {} as Record<string, any>,
+  ensureMonthlyPrice: vi.fn(async ({ planId, amountCents }: any) => ({ productId: `prod_${planId}`, priceId: `price_${planId}_${amountCents}` })),
+  createSubscriptionCheckout: vi.fn(async (req: any) => ({ id: `cs_m_${req.metadata.attemptId}`, url: `https://checkout.stripe.com/c/pay/cs_m_${req.metadata.attemptId}`, expiresAt: null })),
+  retrieveSubscription: vi.fn(async (id: string) => stripe.subs[id]),
+  setCancelAtPeriodEnd: vi.fn(async (id: string, cancel: boolean) => ({ ...(stripe.subs[id] = { ...stripe.subs[id], cancelAtPeriodEnd: cancel }) })),
+  retrieveInvoice: vi.fn(async (id: string) => stripe.invoices[id]),
 };
 
 function makeService() {
@@ -263,6 +271,122 @@ describe('payments report', () => {
     expect((await svc.report(deskCtx('admin'), { ...range, search: 'pay@example.com' })).items.map((x: any) => x.id)).toEqual(['61', '60']);
     expect((await svc.report(deskCtx('admin'), { ...range, search: '555-0106' })).items.map((x: any) => x.id)).toEqual(['62']);
     await expect(svc.report(deskCtx('admin'), { from: 'x', to: 'y' })).rejects.toMatchObject({ status: 422, code: 'query' });
+  });
+});
+
+describe('memberships on Stripe Billing', () => {
+  const PERIOD_START = 1797000000; // 2026-12-11
+  const PERIOD_END = PERIOD_START + 31 * 86400;
+  const seed = () => {
+    tables.customers = [{ id: 7, firstName: 'Pay', lastName: 'Test', email: 'pay@example.com' }];
+    tables.memberships = [{ id: 1, name: 'Silver Glow', monthlyPrice: 49, active: true }, { id: 2, name: 'Old plan', monthlyPrice: 20, active: false }];
+    tables.customerMemberships = [];
+  };
+  const sub = (attemptId: string, over: any = {}) => ({ id: 'sub_1', status: 'active', cancelAtPeriodEnd: false, currentPeriodStart: PERIOD_START, currentPeriodEnd: PERIOD_END, customerId: 'cus_1', endedAt: null, priceId: 'price_1_4900', livemode: false, metadata: { attemptId, customerId: '7', membershipId: '1', purpose: 'membership_signup' }, ...over });
+
+  it('desk creates a Stripe link for an active plan; Staff cannot; inactive plans and double billing are refused', async () => {
+    const { svc } = makeService();
+    seed();
+    await expect(svc.memberships.createLink(deskCtx('staff'), { customerId: 7, membershipId: 1 })).rejects.toMatchObject({ status: 403 });
+    await expect(svc.memberships.createLink(deskCtx('receptionist'), { customerId: 7, membershipId: 2 })).rejects.toMatchObject({ code: 'plan' });
+    const r = await svc.memberships.createLink(deskCtx('receptionist'), { customerId: 7, membershipId: 1 });
+    expect(r).toMatchObject({ plan: 'Silver Glow', amountCents: 4900, firstChargeOn: null });
+    expect(r.url).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+    expect(tables.memberships[0]).toMatchObject({ providerProductId: 'prod_1', providerPriceId: 'price_1_4900' });
+    const attempt = tables.paymentAttempts.find((a: any) => a.purpose === 'membership_signup');
+    expect(attempt).toMatchObject({ status: 'open', amountCents: 4900, customerId: 7, membershipPlanId: 1, holdsAppointment: false });
+    expect(stripe.createSubscriptionCheckout.mock.calls[0][0]).toMatchObject({ priceId: 'price_1_4900', customerEmail: 'pay@example.com', trialEnd: null });
+    tables.customerMemberships.push({ id: 30, customerId: 7, membershipId: 1, status: 'active', billingMode: 'stripe', providerSubscriptionId: 'sub_x' });
+    await expect(svc.memberships.createLink(deskCtx('receptionist'), { customerId: 7, membershipId: 1 })).rejects.toMatchObject({ code: 'already_billed' });
+  });
+
+  it('a manual member switching is charged first on their paid-through date (no double charge)', async () => {
+    const { svc } = makeService();
+    seed();
+    const renewal = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+    tables.customerMemberships.push({ id: 31, customerId: 7, membershipId: 1, status: 'active', billingMode: null, renewalDate: renewal });
+    const r = await svc.memberships.createLink(deskCtx('manager'), { customerId: 7, membershipId: 1 });
+    expect(r.firstChargeOn).toBe(renewal);
+    const req = stripe.createSubscriptionCheckout.mock.calls[0][0];
+    expect(req.trialEnd.toISOString().slice(0, 10)).toBe(renewal);
+    expect(req.metadata.convertsMembershipId).toBe('31');
+  });
+
+  it('checkout completion creates the membership once; invoice.paid records one payment; same plan switch converts in place', async () => {
+    const { svc } = makeService();
+    seed();
+    tables.customerMemberships.push({ id: 31, customerId: 7, membershipId: 1, status: 'active', billingMode: null, renewalDate: '2026-12-01', notes: 'Sample' });
+    const link = await svc.memberships.createLink(deskCtx('receptionist'), { customerId: 7, membershipId: 1 });
+    stripe.subs.sub_1 = sub(link.attemptId);
+    stripe.sessions[`cs_m_${link.attemptId}`] = { id: `cs_m_${link.attemptId}`, status: 'complete', paymentStatus: 'paid', mode: 'subscription', subscriptionId: 'sub_1', livemode: false, metadata: { attemptId: link.attemptId, purpose: 'membership_signup' } };
+    await svc.handleWebhook(event('evt_m1', 'checkout.session.completed', { id: `cs_m_${link.attemptId}` }), 'good');
+    await svc.handleWebhook(event('evt_m1b', 'customer.subscription.created', { id: 'sub_1' }), 'good');
+    expect(tables.customerMemberships).toHaveLength(1); // converted, not duplicated
+    expect(tables.customerMemberships[0]).toMatchObject({ id: 31, status: 'active', billingMode: 'stripe', providerSubscriptionId: 'sub_1', renewalDate: '2027-01-11', cancelAtPeriodEnd: false });
+    expect(tables.paymentAttempts.find((a: any) => String(a.id) === link.attemptId).status).toBe('succeeded');
+
+    stripe.invoices.in_1 = { id: 'in_1', status: 'paid', amountPaid: 4900, amountDue: 4900, currency: 'usd', subscriptionId: 'sub_1', paymentIntentId: 'pi_m1', billingReason: 'subscription_create', attemptCount: 1, nextPaymentAttempt: null, periodStart: PERIOD_START, periodEnd: PERIOD_END, livemode: false };
+    await svc.handleWebhook(event('evt_m2', 'invoice.paid', { id: 'in_1' }), 'good');
+    await svc.handleWebhook(event('evt_m3', 'invoice.paid', { id: 'in_1' }), 'good'); // a second delivery of the same invoice
+    const rows = tables.payments.filter((p: any) => p.paymentType === 'membership');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: 49, status: 'paid', paymentMethod: 'onlineCard', paymentProvider: 'stripe', customerId: 7, customerMembershipId: 31, providerPaymentIntentId: 'pi_m1', appointmentId: null });
+    expect(rows[0].notes).toMatch(/^Membership: Silver Glow/);
+  });
+
+  it('a failed charge pauses the membership and notifies; a later paid retry makes it active; deletion cancels it', async () => {
+    const { svc } = makeService();
+    seed();
+    const link = await svc.memberships.createLink(deskCtx('receptionist'), { customerId: 7, membershipId: 1 });
+    stripe.subs.sub_1 = sub(link.attemptId);
+    await svc.memberships.ensureMembership('sub_1');
+    const notify = vi.spyOn(svc, 'notifyFinance').mockResolvedValue(undefined as any);
+    stripe.subs.sub_1 = sub(link.attemptId, { status: 'past_due' });
+    stripe.invoices.in_2 = { id: 'in_2', status: 'open', amountPaid: 0, amountDue: 4900, currency: 'usd', subscriptionId: 'sub_1', paymentIntentId: 'pi_m2', billingReason: 'subscription_cycle', attemptCount: 1, nextPaymentAttempt: PERIOD_END + 3 * 86400, periodStart: PERIOD_START, periodEnd: PERIOD_END, livemode: false };
+    await svc.handleWebhook(event('evt_f1', 'invoice.payment_failed', { id: 'in_2' }), 'good');
+    let m = tables.customerMemberships[0];
+    expect(m.status).toBe('paused');
+    expect(m.lastPaymentFailedAt).toBeInstanceOf(Date);
+    expect(notify.mock.calls[0][1]).toBe('Membership payment failed');
+    expect(notify.mock.calls[0][2]).toMatch(/\$49\.00 failed/);
+
+    stripe.subs.sub_1 = sub(link.attemptId, { status: 'active' });
+    stripe.invoices.in_2 = { ...stripe.invoices.in_2, status: 'paid', amountPaid: 4900 };
+    await svc.handleWebhook(event('evt_f2', 'invoice.paid', { id: 'in_2' }), 'good');
+    m = tables.customerMemberships[0];
+    expect(m).toMatchObject({ status: 'active', lastPaymentFailedAt: null });
+
+    stripe.subs.sub_1 = sub(link.attemptId, { status: 'canceled', endedAt: PERIOD_END });
+    await svc.handleWebhook(event('evt_f3', 'customer.subscription.deleted', { id: 'sub_1' }), 'good');
+    m = tables.customerMemberships[0];
+    expect(m).toMatchObject({ status: 'cancelled', endDate: '2027-01-11', renewalDate: null });
+  });
+
+  it('cancelling stops at the end of the paid month and can be undone; manual memberships are not touched', async () => {
+    const { svc } = makeService();
+    seed();
+    const link = await svc.memberships.createLink(deskCtx('receptionist'), { customerId: 7, membershipId: 1 });
+    stripe.subs.sub_1 = sub(link.attemptId);
+    const m = await svc.memberships.ensureMembership('sub_1');
+    const c = await svc.memberships.setCancel(deskCtx('receptionist'), { customerMembershipId: m.id }, true);
+    expect(c).toMatchObject({ cancelAtPeriodEnd: true, endsOn: '2027-01-11' });
+    expect(stripe.setCancelAtPeriodEnd).toHaveBeenCalledWith('sub_1', true);
+    expect(tables.customerMemberships[0]).toMatchObject({ status: 'active', cancelAtPeriodEnd: true });
+    const u = await svc.memberships.setCancel(deskCtx('manager'), { customerMembershipId: m.id }, false);
+    expect(u.cancelAtPeriodEnd).toBe(false);
+    tables.customerMemberships.push({ id: 40, customerId: 7, membershipId: 1, status: 'active', billingMode: 'manual' });
+    await expect(svc.memberships.setCancel(deskCtx('manager'), { customerMembershipId: 40 }, true)).rejects.toMatchObject({ code: 'manual' });
+    await expect(svc.memberships.setCancel(deskCtx('staff'), { customerMembershipId: m.id }, true)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('subscriptions not created by the CRM are ignored (no membership, no payment)', async () => {
+    const { svc } = makeService();
+    seed();
+    stripe.subs.sub_9 = { ...sub('x'), id: 'sub_9', metadata: {} };
+    stripe.invoices.in_9 = { id: 'in_9', status: 'paid', amountPaid: 1000, amountDue: 1000, currency: 'usd', subscriptionId: 'sub_9', paymentIntentId: 'pi_9', billingReason: 'subscription_cycle', attemptCount: 1, nextPaymentAttempt: null, periodStart: null, periodEnd: null, livemode: false };
+    await svc.handleWebhook(event('evt_x', 'invoice.paid', { id: 'in_9' }), 'good');
+    expect(tables.customerMemberships).toHaveLength(0);
+    expect(tables.payments).toHaveLength(0);
   });
 });
 
