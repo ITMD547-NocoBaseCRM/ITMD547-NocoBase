@@ -114,12 +114,14 @@ test('without Stripe the panel says so instead of offering links', async () => {
   assert.equal(screen.queryByRole('button', { name: /membership link/ }), null);
 });
 
-test('apply helper: finds each customer drawer grid once and recognises an existing panel', () => {
+test('apply helper: finds each customer drawer grid once, skips detached copies, and recognises an existing panel', () => {
   const all = [
-    { uid: 'g1', use: 'BlockGridModel' },
+    { uid: 'g1', use: 'BlockGridModel', parentId: 'tab1' },
+    { uid: 'g0', use: 'BlockGridModel' }, // detached copy: skipped
+    { uid: 'd0', use: 'DetailsBlockModel', parentId: 'g0', stepParams: { resourceSettings: { init: { collectionName: 'customers' } } } },
     { uid: 'd1', use: 'DetailsBlockModel', parentId: 'g1', stepParams: { resourceSettings: { init: { collectionName: 'customers' } } } },
     { uid: 'd2', use: 'DetailsBlockModel', parentId: 'g9', stepParams: { resourceSettings: { init: { collectionName: 'appointments' } } } },
-    { uid: 'g9', use: 'BlockGridModel' },
+    { uid: 'g9', use: 'BlockGridModel', parentId: 'tab9' },
     { uid: 'j1', use: 'JSBlockModel', parentId: 'g1', stepParams: { jsSettings: { runJs: { code: `// ${PANEL_MARKER} v0` } } } },
   ];
   const found = panelGrids(all);

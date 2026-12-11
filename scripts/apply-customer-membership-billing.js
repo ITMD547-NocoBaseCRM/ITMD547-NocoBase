@@ -22,7 +22,8 @@ const codeOf = (m) => String(m?.stepParams?.jsSettings?.runJs?.code || '');
 function panelGrids(all) {
   const byUid = new Map(all.map((m) => [m.uid, m]));
   const details = all.filter((m) => m.use === 'DetailsBlockModel' && m.stepParams?.resourceSettings?.init?.collectionName === 'customers');
-  const grids = Array.from(new Set(details.map((d) => d.parentId))).map((uid) => byUid.get(uid)).filter((g) => g && g.use === 'BlockGridModel');
+  // Only grids that sit in a page or popup (detached copies with no parent are left alone).
+  const grids = Array.from(new Set(details.map((d) => d.parentId))).map((uid) => byUid.get(uid)).filter((g) => g && g.use === 'BlockGridModel' && g.parentId);
   return grids.map((grid) => ({ grid, existing: all.find((m) => m.parentId === grid.uid && m.use === 'JSBlockModel' && codeOf(m).includes(PANEL_MARKER)) || null }));
 }
 
