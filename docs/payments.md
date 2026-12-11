@@ -310,7 +310,12 @@ Observed, not yet changed:
   `stillOwed` column was added on restart; existing refunds kept "still owed". `customers.totalSpent` stayed the net
   of money received and returned ($191.00 for the test customer).
 
-**Still to execute:** deposit (needs a deposit amount). The results will be recorded here when run.
+- Deposit (Payment Settings set to 20% of the total; the owner kept 20% as the policy afterwards): the booking options
+  for a $140.00 service offered "Pay a deposit now" $28.00 / $112.00 later. Booking BW-W2WVZT paid the $28.00 deposit
+  with 4242; the webhook (200) recorded one $28.00 `onlineCard` payment, Visa ·4242; the appointment is
+  `partially_paid` with $112.00 outstanding, and the front desk can collect the rest (cash or payment link).
+
+All online appointment payment flows have now been executed live in Stripe test mode.
 
 ## 9. Not built yet (next phases)
 
