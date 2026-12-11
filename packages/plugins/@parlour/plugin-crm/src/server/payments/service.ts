@@ -8,6 +8,7 @@ import { PaymentSettings, bookingOptions, readPaymentSettings, validateSettings 
 import { PaymentProvider, ProviderCheckoutState, StripeProvider, loadStripeSdk } from './provider';
 import { MEMBERSHIP_PURPOSE, MembershipBilling } from './memberships';
 import { PACKAGE_PURPOSE, PackageCredits } from './packages';
+import { RangeError_, addDays as addDaysYmd, breakdown, resolveRange, startOfDay, validTimeZone, ymdIn } from './revenue';
 import { ReportQueryError, filterRows, pageOf, parseReportQuery, toReportRow, totalsOf } from './report';
 import { canMoveAttempt, checkoutOutcome, refundOutcome, summarize } from './status';
 
@@ -849,6 +850,36 @@ export class PaymentService {
    * Payments management page (Admin / Manager): payments and refunds in a date range, filtered and searched, with
    * totals over the whole result and the items that need attention. `exportAll` returns up to 5,000 rows for CSV.
    */
+  /**
+   * Statistics → Earnings → Revenue breakdown (Admin and Manager). The range is a preset or business dates; the salon
+   * time zone and currency come from system settings. Amounts and counts only, no customer details.
+   */
+  async revenue(ctx: any, input: any) {
+    const actor = this.actor(ctx);
+    this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can see the revenue breakdown.');
+    const settings: any = plain(await this.repo('systemSettings').findOne({}).catch(() => null)) || {};
+    const tz = validTimeZone(settings?.options?.bwBusinessHours?.timeZone) || 'America/Chicago';
+    const currency = /^[A-Z]{3}$/.test(String(settings?.options?.bwStatistics?.currency || '')) ? settings.options.bwStatistics.currency : 'USD';
+    const today = ymdIn(Date.now(), tz);
+    let range: { start: string; end: string };
+    try {
+      range = resolveRange(input, today);
+    } catch (error: any) {
+      if (error instanceof RangeError_) throw new PaymentError('query', error.message, 422);
+      throw error;
+    }
+    const from = startOfDay(range.start, tz);
+    const to = startOfDay(addDaysYmd(range.end, 1), tz);
+    const fields = ['id', 'status', 'amount', 'paymentType', 'paymentMethod', 'paymentProvider', 'paymentDate', 'createdAt', 'appointmentId', 'customerMembershipId', 'packagePurchaseId', 'refundOfPaymentId', 'processingFee'];
+    const rows = (await this.repo('payments').find({ filter: { paymentDate: { $gte: from.toISOString(), $lt: to.toISOString() } }, fields, limit: 50000 })).map(plain);
+    const refIds = Array.from(new Set(rows.map((r: any) => r.refundOfPaymentId).filter((v: any) => v !== null && v !== undefined && v !== '').map(String)));
+    const originals = new Map<string, any>();
+    if (refIds.length) {
+      for (const o of (await this.repo('payments').find({ filter: { id: { $in: refIds } }, fields })).map(plain)) originals.set(String(o.id), o);
+    }
+    return { ...range, today, timeZone: tz, currency, ...breakdown(rows, originals, { from, to, tz }) };
+  }
+
   async report(ctx: any, input: any) {
     const actor = this.actor(ctx);
     this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can see the payments report.');
@@ -885,7 +916,7 @@ export class PaymentService {
     const page = pageOf(rows, q.page, q.pageSize);
 
     // What can still be refunded on the listed payments (pending refunds count against it).
-    const paidIds = page.rows.filter((r) => r.status === 'paid' && r.amountCents > 0).map((r) => r.id);
+    const paidIds = page.rows.filter((r) => r.status === 'paid' && r.amountCents > 0 && r.type !== 'refund').map((r) => r.id);
     const refunds = paidIds.length ? (await this.repo('paymentRefunds').find({ filter: { paymentId: { $in: paidIds } } })).map(plain) : [];
     const refundsOf = (id: string) => refunds.filter((r: any) => String(r.paymentId) === id);
     const listed = page.rows.map((r) => {
@@ -893,7 +924,7 @@ export class PaymentService {
       const held = own.filter((x: any) => x.status === 'pending' || x.status === 'succeeded').reduce((a: number, x: any) => a + Number(x.amountCents || 0), 0);
       return {
         ...r,
-        refundableCents: r.status === 'paid' && r.amountCents > 0 ? Math.max(0, r.amountCents - held) : 0,
+        refundableCents: r.status === 'paid' && r.amountCents > 0 && r.type !== 'refund' ? Math.max(0, r.amountCents - held) : 0,
         refunds: own.map((x: any) => ({ id: String(x.id), amountCents: Number(x.amountCents), status: x.status, reason: x.reason, stillOwed: x.stillOwed !== false, at: x.createdAt })),
       };
     });

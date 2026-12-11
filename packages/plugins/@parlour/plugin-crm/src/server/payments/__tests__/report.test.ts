@@ -51,6 +51,14 @@ describe('report rows', () => {
     expect(filterRows(rows, { ...base, kind: 'payments' }).map((r) => r.id)).toEqual(['2']);
   });
 
+  it('an older sample refund (paid, type refund, positive) is money returned, not received, and is listed as a refund', () => {
+    const rows = [row({ id: 1, amount: 20, status: 'paid', paymentType: 'refund' }), row({ id: 2, amount: 50 })];
+    expect(totalsOf(rows)).toMatchObject({ receivedCents: 5000, refundedCents: 2000, netCents: 3000, payments: 1, refunds: 1 });
+    const base = { status: null, method: null, provider: null, search: '' } as any;
+    expect(filterRows(rows, { ...base, kind: 'refunds' }).map((r) => r.id)).toEqual(['1']);
+    expect(filterRows(rows, { ...base, kind: 'payments' }).map((r) => r.id)).toEqual(['2']);
+  });
+
   it('pages and clamps the page number', () => {
     const p = pageOf([1, 2, 3, 4, 5], 9, 2);
     expect(p).toEqual({ rows: [5], page: 3, pages: 3, total: 5 });

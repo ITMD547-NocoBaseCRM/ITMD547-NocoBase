@@ -231,6 +231,60 @@ describe('studio payments', () => {
   });
 });
 
+describe('revenue breakdown', () => {
+  const range = { start: '2026-12-01', end: '2026-12-31' };
+  const seed = () => {
+    tables.systemSettings = [{ id: 1, options: { bwBusinessHours: { timeZone: 'America/Chicago' } } }];
+    tables.payments.push(
+      { id: 80, appointmentId: 1, amount: 139, status: 'paid', paymentType: 'service', paymentMethod: 'onlineCard', paymentProvider: 'stripe', processingFee: 4.33, paymentDate: '2026-12-10T21:22:00Z' },
+      { id: 81, appointmentId: 1, amount: -10, status: 'refunded', paymentType: 'refund', paymentMethod: 'onlineCard', paymentProvider: 'stripe', refundOfPaymentId: 80, paymentDate: '2026-12-10T22:50:00Z' },
+      { id: 82, packagePurchaseId: 1, amount: 299, status: 'paid', paymentType: 'package', paymentMethod: 'onlineCard', paymentProvider: 'stripe', processingFee: null, paymentDate: '2026-12-11T15:05:00Z' },
+      { id: 83, packagePurchaseId: 1, amount: -299, status: 'refunded', paymentType: 'refund', paymentMethod: 'onlineCard', paymentProvider: 'stripe', refundOfPaymentId: 82, paymentDate: '2026-12-11T15:07:00Z' },
+      { id: 84, amount: 25, status: 'paid', paymentType: 'tip', paymentMethod: 'cash', paymentDate: '2026-12-02T05:30:00Z' }, // Dec 1 in Chicago
+      { id: 85, amount: 70, status: 'pending', paymentType: 'service', paymentMethod: 'card', paymentDate: '2026-12-03T15:00:00Z' },
+      { id: 86, amount: 40, status: 'paid', paymentType: 'service', paymentMethod: 'cash', paymentDate: '2026-11-20T15:00:00Z' },
+    );
+  };
+
+  it('is for Admin and Manager only, and needs a valid range', async () => {
+    const { svc } = makeService();
+    seed();
+    await expect(svc.revenue(deskCtx('receptionist'), range)).rejects.toMatchObject({ status: 403 });
+    await expect(svc.revenue(deskCtx('staff'), range)).rejects.toMatchObject({ status: 403 });
+    await expect(svc.revenue(deskCtx('manager'), range)).resolves.toBeTruthy();
+    await expect(svc.revenue(deskCtx('admin'), { ...range, start: '2026-02-30' })).rejects.toMatchObject({ status: 422 });
+    await expect(svc.revenue(deskCtx('admin'), { start: '2026-12-31', end: '2026-12-01' })).rejects.toMatchObject({ status: 422 });
+    await expect(svc.revenue(deskCtx('admin'), { start: '2025-01-01', end: '2026-12-31' })).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('splits net revenue by category and method; refunds go to the category of the payment they return', async () => {
+    const { svc } = makeService();
+    seed();
+    const r = await svc.revenue(deskCtx('admin'), range);
+    expect(r).toMatchObject({ start: '2026-12-01', end: '2026-12-31', timeZone: 'America/Chicago', currency: 'USD' });
+    expect(r.totals).toMatchObject({ receivedCents: 46300, refundedCents: 30900, netCents: 15400, feesCents: 433, feesMissing: 1, netAfterFeesCents: 14967, payments: 3, refunds: 2 });
+    const cat = Object.fromEntries(r.categories.map((c: any) => [c.key, c.netCents]));
+    expect(cat).toEqual({ services: 12900, tips: 2500, memberships: 0, packages: 0, other: 0 });
+    expect(r.categories.find((c: any) => c.key === 'packages')).toMatchObject({ receivedCents: 29900, refundedCents: 29900 });
+    const met = Object.fromEntries(r.methods.map((m: any) => [m.key, m.netCents]));
+    expect(met).toMatchObject({ online: 12900, cash: 2500, card: 0 });
+    expect(r.grouping).toBe('day');
+    expect(r.periods.map((p: any) => p.key)).toEqual(['2026-12-01', '2026-12-10', '2026-12-11']);
+    expect(r.periods[2]).toMatchObject({ netCents: 0, byCategory: { packages: 0 } });
+    expect(JSON.stringify(r)).not.toMatch(/customer|4242/i);
+  });
+
+  it('falls back to Chicago when no business time zone is set, and accepts presets', async () => {
+    const { svc } = makeService();
+    seed();
+    tables.systemSettings = [];
+    const r = await svc.revenue(deskCtx('admin'), { preset: 'thisYear' });
+    expect(r.timeZone).toBe('America/Chicago');
+    expect(r.start).toBe(`${r.today.slice(0, 4)}-01-01`);
+    expect(r.end).toBe(r.today);
+  });
+});
+
 describe('payments report', () => {
   const seed = () => {
     tables.customers = [{ id: 7, firstName: 'Pay', lastName: 'Test', email: 'pay@example.com', phone: '312-555-0188' }, { id: 8, firstName: 'Rachel', lastName: 'Green', email: 'r@example.com', phone: '312-555-0106' }];

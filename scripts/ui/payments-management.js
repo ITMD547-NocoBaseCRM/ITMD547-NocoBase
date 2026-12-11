@@ -423,7 +423,8 @@ function PaymentsOverview() {
       key: 'amount',
       align: 'right',
       width: 110,
-      render: (v, r) => h(Typography.Text, { strong: r.status === 'paid', type: r.status === 'pending' || r.status === 'failed' ? 'secondary' : undefined }, money(v)),
+      // Older sample refunds are stored as positive 'paid' rows of type refund: show them as money returned.
+      render: (v, r) => h(Typography.Text, { strong: r.status === 'paid' && r.type !== 'refund', type: r.status === 'pending' || r.status === 'failed' ? 'secondary' : undefined }, money(r.type === 'refund' ? -Math.abs(v) : v)),
     },
     {
       title: 'Status',
@@ -431,7 +432,7 @@ function PaymentsOverview() {
       key: 'status',
       width: 110,
       render: (v, r) => {
-        const tg = STATUS_TAG[v] || ['default', v];
+        const tg = (r.type === 'refund' ? STATUS_TAG.refunded : STATUS_TAG[v]) || ['default', v];
         return h(Space, { size: 2, wrap: true }, h(Tag, { color: tg[0] }, tg[1]), r.type && r.type !== 'refund' && r.type !== 'service' ? h(Tag, null, TYPE[r.type] || r.type) : null);
       },
     },

@@ -1,12 +1,13 @@
 // Payments report for the Payments management page (Admin / Manager). Pure functions: the service loads the rows
 // for the date range and this module validates the query, filters, totals and pages them.
 //
-// Money conventions (unchanged): received money is `paid` rows with amount > 0; refunds are separate negative
-// `refunded` rows. Net = received − refunded. `pending` / `failed` rows are listed but never counted as money.
+// Money conventions (revenue.ts moneyOf, shared with Statistics): received money is `paid` rows with amount > 0;
+// refunds are separate negative `refunded` rows (older sample rows: `paid`, type `refund`, positive). Net = received − refunded. `pending` / `failed` rows are listed but never counted as money.
 // Older records (e.g. the sample data) mark a refunded payment itself as `refunded` with a positive amount: that is
 // money received and then returned, so it counts in both received and refunded (net 0) and is listed as a refund.
 
 import { toCents } from './money';
+import { moneyOf } from './revenue';
 
 export type ReportQuery = {
   from: Date;
@@ -80,8 +81,9 @@ const cents = (amount: any) => {
     return Math.round(Number(amount || 0) * 100);
   }
 };
-/** A refund row (new convention: negative amount) or a refunded payment (older records: status refunded, positive). */
-export const isRefund = (r: { status: string; amountCents: number }) => r.amountCents < 0 || r.status === 'refunded';
+/** A refund row (negative amount, or type refund in older sample rows) or a refunded payment (older records). */
+export const isRefund = (r: { status: string; amountCents: number; type?: string | null }) =>
+  r.amountCents < 0 || r.status === 'refunded' || r.type === 'refund';
 
 const s = (v: any) => (v === undefined || v === null || v === '' ? null : String(v));
 
@@ -135,17 +137,15 @@ export function totalsOf(rows: ReportRow[]): ReportTotals {
   let payments = 0;
   let refunds = 0;
   for (const r of rows) {
-    if (r.status === 'paid' && r.amountCents > 0) {
-      receivedCents += r.amountCents;
+    // Same money rule as Statistics (revenue.ts moneyOf).
+    const m = moneyOf(r);
+    if (m.receivedCents) {
+      receivedCents += m.receivedCents;
       payments += 1;
-      if (r.feeCents) feesCents += r.feeCents;
-    } else if (r.status === 'refunded') {
-      if (r.amountCents > 0) {
-        // Older record: the payment itself marked refunded – received and returned.
-        receivedCents += r.amountCents;
-        payments += 1;
-      }
-      refundedCents += Math.abs(r.amountCents);
+      if (r.status === 'paid' && r.feeCents) feesCents += r.feeCents;
+    }
+    if (m.refundedCents) {
+      refundedCents += m.refundedCents;
       refunds += 1;
     }
   }

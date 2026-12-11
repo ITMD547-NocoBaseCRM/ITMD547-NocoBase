@@ -178,6 +178,16 @@ test('roles the server refuses get a short notice instead of data', async () => 
   assert.ok(screen.getByText('Only Admin and Manager can see the payments overview.'));
 });
 
+test('an older sample refund (paid, type refund, positive) shows as a refund with a negative amount and no Refund button', async () => {
+  const old = { ...ROWS[2], id: '90', amountCents: 2000, status: 'paid', type: 'refund', customerName: 'Old Sample', refundableCents: 0, notes: null, reference: null };
+  await mount({ report: { ...REPORT, items: [old], total: 1 } });
+  const row = screen.getByText('Old Sample').closest('tr');
+  assert.ok(within(row).getByText('−$20.00'));
+  assert.ok(within(row).getByText('Refund'));
+  assert.equal(within(row).queryByText('Paid'), null);
+  assert.equal(within(row).queryByRole('button', { name: 'Refund' }), null);
+});
+
 test('apply helper puts the overview block first and keeps every other block', () => {
   const grid = { props: { rows: { r1: [['tbl']], r2: [['ctl']] }, sizes: { r1: [24], r2: [24] }, rowOrder: ['r1', 'r2'] } };
   const out = layoutWithBlockFirst(grid, 'new');

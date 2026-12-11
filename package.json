@@ -72,6 +72,8 @@
     "test:membership-billing": "node --test --test-concurrency=1 scripts/customer-membership-billing.test.js",
     "apply:packages-panel": "node scripts/apply-customer-packages.js",
     "test:packages-panel": "node --test --test-concurrency=1 scripts/customer-packages.test.js",
+    "apply:revenue-breakdown": "node scripts/apply-revenue-breakdown.js",
+    "test:revenue-breakdown": "node --test --test-concurrency=1 scripts/revenue-breakdown.test.js",
     "apply:appointment-date": "node scripts/apply-appointment-date.js",
     "apply:rbac": "node scripts/apply-rbac.js",
     "apply:employee-onboarding": "node scripts/apply-employee-onboarding.js",
