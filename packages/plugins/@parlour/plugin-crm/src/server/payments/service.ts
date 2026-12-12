@@ -8,6 +8,7 @@ import { PaymentSettings, bookingOptions, readPaymentSettings, validateSettings 
 import { PaymentProvider, ProviderCheckoutState, StripeProvider, loadStripeSdk } from './provider';
 import { MEMBERSHIP_PURPOSE, MembershipBilling } from './memberships';
 import { PACKAGE_PURPOSE, PackageCredits } from './packages';
+import { PaymentDisputes } from './disputes';
 import { RangeError_, addDays as addDaysYmd, breakdown, resolveRange, startOfDay, validTimeZone, ymdIn } from './revenue';
 import { ReportQueryError, filterRows, pageOf, parseReportQuery, toReportRow, totalsOf } from './report';
 import { canMoveAttempt, checkoutOutcome, refundOutcome, summarize } from './status';
@@ -46,6 +47,7 @@ export class PaymentService {
   private sweeping = false;
   private membershipBilling?: MembershipBilling;
   private packageCredits?: PackageCredits;
+  private paymentDisputes?: PaymentDisputes;
 
   constructor(private readonly app: Application) {}
 
@@ -70,6 +72,20 @@ export class PaymentService {
   }
 
   /** Package credits (see packages.ts). */
+  get disputes(): PaymentDisputes {
+    if (!this.paymentDisputes) {
+      this.paymentDisputes = new PaymentDisputes(this.app, this as any, { finance: FINANCE_ROLES }, (code, message, status) => new PaymentError(code, message, status));
+    }
+    return this.paymentDisputes;
+  }
+
+  /** Payments → Disputes (Admin and Manager). */
+  async listDisputes(ctx: any) {
+    const actor = this.actor(ctx);
+    this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can see disputes.');
+    return this.disputes.list(ctx, actor);
+  }
+
   get packages(): PackageCredits {
     if (!this.packageCredits) {
       this.packageCredits = new PackageCredits(this.app, this as any, { desk: DESK_ROLES, finance: FINANCE_ROLES }, (code, message, status) => new PaymentError(code, message, status));
@@ -527,11 +543,10 @@ export class PaymentService {
       }
       case 'charge.dispute.created':
       case 'charge.dispute.updated':
-      case 'charge.dispute.closed': {
-        const payment = plain(await this.repo('payments').findOne({ filter: { providerChargeId: obj.charge } }));
-        await this.audit(`dispute_${event.type.split('.').pop()}`, null, { paymentId: payment?.id, appointmentId: payment?.appointmentId }, { disputeId: obj.id, amountCents: obj.amount, status: obj.status, reason: obj.reason, dueBy: obj.evidence_details?.due_by ?? null });
-        await this.notifyFinance(`dispute:${obj.id}:${obj.status}`, 'Card payment disputed',
-          `A customer disputed a card payment of ${formatCents(Number(obj.amount || 0), obj.currency || 'usd')} (status: ${obj.status}). Respond in the Stripe Dashboard${obj.evidence_details?.due_by ? ` by ${new Date(obj.evidence_details.due_by * 1000).toLocaleDateString('en-US')}` : ''}. Do not send customer health information as evidence.`);
+      case 'charge.dispute.closed':
+      case 'charge.dispute.funds_withdrawn':
+      case 'charge.dispute.funds_reinstated': {
+        await this.disputes.onEvent(event.type, obj);
         return true;
       }
       default:

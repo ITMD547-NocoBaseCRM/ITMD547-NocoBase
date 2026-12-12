@@ -1,10 +1,11 @@
-// BW-PAYMENTS management-page v5 – "Payments overview" on the Payments page (Admin and Manager).
+// BW-PAYMENTS management-page v6 – "Payments overview" on the Payments page (Admin and Manager).
 //
 // Runs in NocoBase's JS block runtime. All data comes from paymentAdmin:report (Admin / Manager only, checked on the
 // server), which computes every amount; refunds go through paymentAdmin:refund. Cards are shown only as brand and
 // last four digits. Received money = paid rows; refunds are separate negative rows; net = received − refunded;
 // pending and failed rows are listed but never counted as money. "Add payment" records money received outside
 // Stripe through paymentAdmin:recordPayment (confirmed, once per submission, audited); payments are never edited.
+// Disputes (paymentAdmin:disputes) are listed above the table; responding happens in the Stripe Dashboard.
 
 const { React } = ctx.libs;
 const { Alert, Button, Checkbox, Dropdown, Empty, Input, Modal, Radio, Segmented, Select, Space, Spin, Table, Tag, Typography, message } = ctx.libs.antd;
@@ -23,7 +24,7 @@ const newKey = () => `mgmt_${Date.now().toString(36)}_${Math.random().toString(3
 
 const STATUS_TAG = { paid: ['green', 'Paid'], refunded: ['purple', 'Refund'], pending: ['gold', 'Pending'], failed: ['red', 'Failed'] };
 const METHOD = { cash: 'Cash', onlineCard: 'Card (online)', card: 'Card', bankTransfer: 'Bank transfer', mobilePayment: 'Mobile payment', other: 'Other' };
-const TYPE = { service: 'Service', deposit: 'Deposit', membership: 'Membership', package: 'Package', tip: 'Tip', refund: 'Refund' };
+const TYPE = { service: 'Service', deposit: 'Deposit', membership: 'Membership', package: 'Package', tip: 'Tip', refund: 'Refund', dispute: 'Dispute' };
 const REFUND_TAG = { pending: ['gold', 'Refund pending'], succeeded: ['green', 'Refunded'], failed: ['red', 'Refund failed'], cancelled: ['default', 'Cancelled'] };
 
 // ------------------------------------------------------------------ dates (the device's local days)
@@ -402,6 +403,59 @@ function AddPaymentDialog({ onClose, onDone }) {
   );
 }
 
+// Card disputes from Stripe: open ones first with their response deadline; a lost one is already on the list below as
+// money returned. Evidence is submitted in the Stripe Dashboard (never customer health information).
+const DISPUTE_TAG = { needs_response: 'red', warning_needs_response: 'red', under_review: 'gold', warning_under_review: 'gold', won: 'green', lost: 'default', warning_closed: 'default', prevented: 'green' };
+const shortDay = (v) => (v ? new Date(v).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '');
+function DisputesSection({ data }) {
+  const [open, setOpen] = useState(false);
+  if (!data || !data.items || !data.items.length) return null;
+  const urgent = data.items.filter((d) => d.needsResponse);
+  const first = urgent[0];
+  const columns = [
+    { title: 'Opened', dataIndex: 'openedAt', key: 'openedAt', width: 120, render: (v) => shortDay(v) },
+    { title: 'Customer', dataIndex: 'customerName', key: 'customer', render: (v) => v || h(Typography.Text, { type: 'secondary' }, 'Unknown payment') },
+    { title: 'Amount', dataIndex: 'amountCents', key: 'amount', align: 'right', width: 100, render: (v) => money(v) },
+    { title: 'Reason', dataIndex: 'reasonLabel', key: 'reason' },
+    { title: 'Status', dataIndex: 'statusLabel', key: 'status', render: (v, r) => h(Tag, { color: DISPUTE_TAG[r.status] || 'default' }, v) },
+    {
+      title: 'Respond by',
+      key: 'due',
+      render: (_, r) =>
+        !r.open || !r.evidenceDueBy
+          ? h(Typography.Text, { type: 'secondary' }, '—')
+          : h(Typography.Text, { type: r.needsResponse && r.daysLeft !== null && r.daysLeft <= 3 ? 'danger' : undefined }, `${shortDay(r.evidenceDueBy)}${r.daysLeft !== null ? ` (${r.daysLeft <= 0 ? 'today' : `${r.daysLeft} day${r.daysLeft === 1 ? '' : 's'}`})` : ''}`),
+    },
+    {
+      title: 'Result',
+      key: 'result',
+      render: (_, r) =>
+        r.status === 'lost'
+          ? `Returned ${money(r.amountCents)}${r.feeCents ? ` + ${money(r.feeCents)} fee` : ''}`
+          : r.status === 'won'
+            ? 'Kept'
+            : h(Typography.Text, { type: 'secondary' }, '—'),
+    },
+    { title: '', key: 'stripe', width: 120, render: (_, r) => h('a', { href: r.stripeUrl, target: '_blank', rel: 'noopener noreferrer' }, r.needsResponse ? 'Respond in Stripe' : 'Open in Stripe') },
+  ];
+  return h(
+    'section',
+    { 'aria-label': 'Card disputes', style: { marginBottom: 16 } },
+    first
+      ? h(Alert, {
+          type: 'error',
+          showIcon: true,
+          style: { marginBottom: 8 },
+          message: `${urgent.length} card dispute${urgent.length === 1 ? ' needs' : 's need'} a response`,
+          description: `${first.customerName || 'A customer'} disputed ${money(first.amountCents)} (${first.reasonLabel}). Respond in the Stripe Dashboard${first.evidenceDueBy ? ` by ${shortDay(first.evidenceDueBy)}` : ''}. Do not send customer health information as evidence.`,
+          action: h(Space, { direction: 'vertical' }, h('a', { href: first.stripeUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Respond in Stripe'), h(Button, { size: 'small', type: 'link', style: { padding: 0 }, onClick: () => setOpen(true) }, 'See all disputes')),
+        })
+      : null,
+    h(Button, { type: 'link', style: { paddingLeft: 0 }, 'aria-expanded': open, onClick: () => setOpen((v) => !v) }, `${open ? 'Hide' : 'Show'} disputes (${data.items.length}${data.open ? `, ${data.open} open` : ''})`),
+    open ? h(Table, { size: 'small', rowKey: 'id', columns, dataSource: data.items, pagination: data.items.length > 10 ? { pageSize: 10 } : false, scroll: { x: 820 } }) : null,
+  );
+}
+
 function Card({ label, value, sub, tone }) {
   return h(
     'div',
@@ -460,6 +514,7 @@ function PaymentsOverview() {
   );
 
   const [adding, setAdding] = useState(false);
+  const [disputes, setDisputes] = useState(null);
   const load = useCallback(async () => {
     const data = query();
     if (!data) {
@@ -470,6 +525,11 @@ function PaymentsOverview() {
     try {
       const res = await ctx.api.request({ url: 'paymentAdmin:report', method: 'post', data, skipNotify: true });
       setState({ loading: false, data: res?.data?.data || null, error: null, denied: false });
+      // Disputes are shown whatever the filters; a failure here never hides the payments.
+      ctx.api
+        .request({ url: 'paymentAdmin:disputes', method: 'post', data: {}, skipNotify: true })
+        .then((r) => setDisputes(r?.data?.data || null))
+        .catch(() => setDisputes(null));
     } catch (e) {
       const code = e?.response?.status;
       if (code === 401 || code === 403) setState({ loading: false, data: null, error: null, denied: true });
@@ -670,6 +730,7 @@ function PaymentsOverview() {
     toolbar,
     state.error ? h(Alert, { type: 'error', showIcon: true, message: state.error, style: { marginBottom: 12 } }) : null,
     attention,
+    h(DisputesSection, { data: disputes }),
     cards,
     tableBar,
     !d && state.loading

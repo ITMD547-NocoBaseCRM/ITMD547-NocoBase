@@ -213,6 +213,8 @@ export function breakdown(rows: Pay[], originals: Map<string, Pay>, opts: { from
     if (m.receivedCents && p.paymentProvider === 'stripe') {
       if (has(p.processingFee)) totals.feesCents += cents(p.processingFee);
       else totals.feesMissing += 1;
+    } else if (p.paymentType === 'dispute' && has(p.processingFee)) {
+      totals.feesCents += cents(p.processingFee); // Stripe's dispute fee
     }
     const when = new Date(p.paymentDate || p.createdAt).getTime();
     const ymd = ymdIn(when, opts.tz);

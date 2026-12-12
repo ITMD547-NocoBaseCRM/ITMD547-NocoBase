@@ -26,7 +26,7 @@ const ROWS = [
 ];
 const REPORT = { totals: { receivedCents: 20400, refundedCents: 1000, netCents: 19400, feesCents: 433, payments: 2, refunds: 1, rows: 3 }, items: ROWS, page: 1, pages: 1, total: 3, pageSize: 25, attention: [{ kind: 'refund_failed', id: '71', paymentId: '62', appointmentId: '2', amountCents: 500, at: '2026-12-10T10:00:00Z', text: 'Refund failed: card_declined' }], currency: 'usd', canRefund: true };
 
-async function mount({ report = REPORT, status, onAction } = {}) {
+async function mount({ report = REPORT, status, onAction, disputes } = {}) {
   const requests = [];
   let element;
   const ctx = {
@@ -36,6 +36,7 @@ async function mount({ report = REPORT, status, onAction } = {}) {
         requests.push(config);
         if (status) throw Object.assign(new Error('denied'), { response: { status } });
         if (config.url === 'paymentAdmin:report') return { data: { data: report } };
+        if (config.url === 'paymentAdmin:disputes' && disputes) return { data: { data: disputes } };
         const out = onAction ? onAction(config) : {};
         return { data: { data: out } };
       },
@@ -272,6 +273,36 @@ test('Add payment: a tip needs no appointment; Other needs a reference', async (
   assert.equal(sent.type, 'tip');
   assert.equal(sent.appointmentId, null);
   assert.equal(sent.reference, 'Venmo 123');
+});
+
+test('card disputes: the one needing a response is flagged with its deadline and a Stripe link; all are listed on demand', async () => {
+  const due = new Date(Date.now() + 3 * 86400000).toISOString();
+  const disputes = {
+    open: 1,
+    needsResponse: 1,
+    items: [
+      { id: '1', disputeId: 'dp_open', customerName: 'Pay Test', amountCents: 13900, reasonLabel: 'Fraudulent', status: 'needs_response', statusLabel: 'Needs response', open: true, needsResponse: true, evidenceDueBy: due, daysLeft: 3, feeCents: null, openedAt: '2026-12-12T15:00:00Z', stripeUrl: 'https://dashboard.stripe.com/test/disputes/dp_open' },
+      { id: '2', disputeId: 'dp_lost', customerName: 'Rachel Green', amountCents: 6500, reasonLabel: 'Service not received', status: 'lost', statusLabel: 'Lost', open: false, needsResponse: false, evidenceDueBy: null, daysLeft: null, feeCents: 1500, openedAt: '2026-11-02T15:00:00Z', stripeUrl: 'https://dashboard.stripe.com/test/disputes/dp_lost' },
+    ],
+  };
+  const { requests } = await mount({ disputes });
+  assert.ok(requests.some((r) => r.url === 'paymentAdmin:disputes'));
+  const region = screen.getByRole('region', { name: 'Card disputes' });
+  assert.ok(within(region).getByText('1 card dispute needs a response'));
+  assert.ok(within(region).getByText(/Pay Test disputed \$139\.00 \(Fraudulent\).*health information/));
+  assert.equal(within(region).getAllByRole('link', { name: 'Respond in Stripe' })[0].getAttribute('href'), 'https://dashboard.stripe.com/test/disputes/dp_open');
+  assert.equal(within(region).queryByRole('table'), null, 'the list is folded away');
+  fireEvent.click(within(region).getByRole('button', { name: 'Show disputes (2, 1 open)' }));
+  await settle();
+  const table = within(region).getByRole('table');
+  assert.ok(within(table).getByText(/\(3 days\)/));
+  assert.ok(within(table).getByText('Returned $65.00 + $15.00 fee'));
+  assert.ok(within(table).getByText('Lost'));
+});
+
+test('no disputes: nothing extra on the page', async () => {
+  await mount({ disputes: { items: [], open: 0, needsResponse: 0 } });
+  assert.equal(screen.queryByRole('region', { name: 'Card disputes' }), null);
 });
 
 test('apply helper puts the overview block first and keeps every other block', () => {

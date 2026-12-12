@@ -144,6 +144,7 @@ export function totalsOf(rows: ReportRow[]): ReportTotals {
       payments += 1;
       if (r.status === 'paid' && r.feeCents) feesCents += r.feeCents;
     }
+    if (r.type === 'dispute' && r.feeCents) feesCents += r.feeCents; // Stripe's dispute fee
     if (m.refundedCents) {
       refundedCents += m.refundedCents;
       refunds += 1;

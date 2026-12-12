@@ -9,7 +9,7 @@ import type { Application } from '@nocobase/server';
  * - Partial unique indexes stop the same Stripe payment or refund from being recorded twice.
  */
 
-export const PAYMENT_TABLES = ['paymentSettings', 'paymentAttempts', 'paymentRefunds', 'paymentWebhookEvents', 'paymentAuditEvents', 'packagePurchases', 'packageCreditUses'];
+export const PAYMENT_TABLES = ['paymentSettings', 'paymentAttempts', 'paymentRefunds', 'paymentWebhookEvents', 'paymentAuditEvents', 'packagePurchases', 'packageCreditUses', 'paymentDisputes'];
 
 const str = (name: string, title: string) => ({ name, type: 'string', interface: 'input', uiSchema: { type: 'string', title, 'x-component': 'Input' } });
 const PAYMENT_FIELDS: any[] = [
@@ -68,7 +68,7 @@ const MEMBERSHIP_PLAN_FIELDS: any[] = [str('providerProductId', 'Stripe product'
 const ENUM_ADDITIONS: Record<string, Record<string, any[]>> = {
   payments: {
     paymentMethod: [{ value: 'onlineCard', label: 'Online card (Stripe)' }],
-    paymentType: [{ value: 'package', label: 'Package' }],
+    paymentType: [{ value: 'package', label: 'Package' }, { value: 'dispute', label: 'Dispute (lost)' }],
   },
 };
 
@@ -148,6 +148,8 @@ export async function ensurePaymentSchema(app: Application) {
     await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS payments_provider_pi_uq ON ${t} ("providerPaymentIntentId") WHERE "providerPaymentIntentId" IS NOT NULL AND status = 'paid'`);
     await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS payments_provider_refund_uq ON ${t} ("providerRefundId") WHERE "providerRefundId" IS NOT NULL`);
     await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS payments_idempotency_uq ON ${t} ("idempotencyKey") WHERE "idempotencyKey" IS NOT NULL`);
+    // A lost dispute is recorded once.
+    await db.sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS payments_dispute_uq ON ${t} ("transactionReference") WHERE "paymentType" = 'dispute'`);
   } else {
     app.logger.warn('payments: the payments collection was not found; payment recording is unavailable.');
   }

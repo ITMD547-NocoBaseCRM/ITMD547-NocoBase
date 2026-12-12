@@ -28,7 +28,7 @@ const matches = (row: Row, filter: any = {}): boolean =>
     return String(v) === String(cond);
   });
 const wrap = (r: Row | undefined) => (r ? { ...r, get: (k?: any) => (typeof k === 'string' ? r[k] : { ...r }) } : null);
-const unique: Record<string, string[]> = { paymentWebhookEvents: ['eventKey'], paymentAttempts: ['idempotencyKey'], paymentRefunds: ['idempotencyKey'], payments: ['idempotencyKey'] }; // no unique index on customerMemberships here: the service itself must not duplicate
+const unique: Record<string, string[]> = { paymentWebhookEvents: ['eventKey'], paymentAttempts: ['idempotencyKey'], paymentRefunds: ['idempotencyKey'], payments: ['idempotencyKey'], paymentDisputes: ['providerDisputeId'] }; // no unique index on customerMemberships here: the service itself must not duplicate
 
 function repo(name: string) {
   const t = () => (tables[name] ||= []);
@@ -38,6 +38,9 @@ function repo(name: string) {
     count: async ({ filter }: any = {}) => t().filter((r) => matches(r, filter)).length,
     create: async ({ values }: any) => {
       for (const k of unique[name] || []) if (values[k] != null && t().some((r) => r[k] === values[k])) throw Object.assign(new Error('dup'), { name: 'SequelizeUniqueConstraintError' });
+      if (name === 'payments' && values.paymentType === 'dispute' && t().some((r) => r.paymentType === 'dispute' && r.transactionReference === values.transactionReference)) {
+        throw Object.assign(new Error('dup'), { name: 'SequelizeUniqueConstraintError' });
+      }
       if (name === 'payments' && values.status === 'paid' && values.providerPaymentIntentId && t().some((r) => r.status === 'paid' && r.providerPaymentIntentId === values.providerPaymentIntentId)) {
         throw Object.assign(new Error('dup'), { name: 'SequelizeUniqueConstraintError' });
       }
@@ -287,6 +290,68 @@ describe('add payment (Payments overview)', () => {
     const r = await svc.recordPaymentOptions(deskCtx('admin'), { customerId: 7 });
     expect(r.appointments).toEqual([expect.objectContaining({ id: '1', totalCents: 12000, outstandingCents: 12000 })]);
     await expect(svc.recordPaymentOptions(deskCtx('receptionist'), { customerId: 7 })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('card disputes', () => {
+  const dispute = (status: string, extra: any = {}) => ({
+    id: 'dp_1', object: 'dispute', charge: 'ch_9', payment_intent: 'pi_9', amount: 13900, currency: 'usd', reason: 'fraudulent', status,
+    created: 1797000000, livemode: false, evidence_details: { due_by: 1797800000, has_evidence: false }, balance_transactions: [], ...extra,
+  });
+  const seed = () => {
+    tables.customers = [{ id: 7, firstName: 'Pay', lastName: 'Test' }];
+    tables.payments.push({ id: 90, appointmentId: 1, customerId: 7, amount: 139, status: 'paid', paymentType: 'service', paymentMethod: 'onlineCard', paymentProvider: 'stripe', providerChargeId: 'ch_9', providerPaymentIntentId: 'pi_9', processingFee: 4.33, paymentDate: '2026-12-10T21:22:00Z' });
+  };
+
+  it('stores a new dispute linked to the payment and tells Admin and Manager once', async () => {
+    const { svc } = makeService();
+    seed();
+    const notify = vi.spyOn(svc, 'notifyFinance').mockResolvedValue(undefined as any);
+    await svc.handleWebhook(event('evt_d1', 'charge.dispute.created', dispute('needs_response')), 'good');
+    await svc.handleWebhook(event('evt_d2', 'charge.dispute.funds_withdrawn', dispute('needs_response', { balance_transactions: [{ amount: -13900, fee: 1500 }] })), 'good');
+    expect(tables.paymentDisputes).toHaveLength(1);
+    expect(tables.paymentDisputes[0]).toMatchObject({ providerDisputeId: 'dp_1', paymentId: 90, appointmentId: 1, customerId: 7, amountCents: 13900, status: 'needs_response', feeCents: 1500 });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0][1]).toBe('Card payment disputed');
+    expect(notify.mock.calls[0][2]).toMatch(/\$139\.00.*Fraudulent.*health information/);
+    expect(tables.payments).toHaveLength(1); // an open dispute is not money yet
+  });
+
+  it('a lost dispute is recorded once as money returned under the disputed payment, with the dispute fee', async () => {
+    const { svc } = makeService();
+    seed();
+    vi.spyOn(svc, 'notifyFinance').mockResolvedValue(undefined as any);
+    await svc.handleWebhook(event('evt_d1', 'charge.dispute.created', dispute('needs_response')), 'good');
+    const lost = dispute('lost', { balance_transactions: [{ amount: -13900, fee: 1500 }] });
+    await svc.handleWebhook(event('evt_d3', 'charge.dispute.closed', lost), 'good');
+    await svc.handleWebhook(event('evt_d4', 'charge.dispute.updated', lost), 'good');
+    const rows = tables.payments.filter((p: any) => p.paymentType === 'dispute');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: -139, status: 'refunded', refundOfPaymentId: 90, appointmentId: 1, customerId: 7, paymentProvider: 'stripe', transactionReference: 'dp_1', processingFee: 15 });
+    expect(tables.paymentDisputes[0]).toMatchObject({ status: 'lost', disputePaymentId: rows[0].id });
+    expect(tables.paymentDisputes[0].closedAt).toBeTruthy();
+    expect(tables.payments.find((p: any) => p.id === 90)).toMatchObject({ amount: 139, status: 'paid' }); // the original is not changed
+    tables.systemSettings = [{ id: 1, options: { bwBusinessHours: { timeZone: 'America/Chicago' } } }];
+    const r = await svc.revenue(deskCtx('admin'), { start: '2026-12-01', end: '2026-12-31' });
+    expect(r.totals).toMatchObject({ receivedCents: 13900, refundedCents: 13900, netCents: 0, feesCents: 433 + 1500 });
+    expect(r.categories.find((c: any) => c.key === 'services')).toMatchObject({ refundedCents: 13900 });
+  });
+
+  it('a won dispute changes no money; the list is for Admin and Manager, open ones first with days left', async () => {
+    const { svc } = makeService();
+    seed();
+    vi.spyOn(svc, 'notifyFinance').mockResolvedValue(undefined as any);
+    await svc.handleWebhook(event('evt_w1', 'charge.dispute.created', dispute('needs_response', { id: 'dp_won' })), 'good');
+    await svc.handleWebhook(event('evt_w2', 'charge.dispute.closed', dispute('won', { id: 'dp_won' })), 'good');
+    await svc.handleWebhook(event('evt_o1', 'charge.dispute.created', dispute('needs_response', { id: 'dp_open', created: 1796000000, evidence_details: { due_by: Math.floor(Date.now() / 1000) + 3 * 86400 } })), 'good');
+    expect(tables.payments.filter((p: any) => p.paymentType === 'dispute')).toHaveLength(0);
+    await expect(svc.listDisputes(deskCtx('receptionist'))).rejects.toMatchObject({ status: 403 });
+    await expect(svc.listDisputes(deskCtx('staff'))).rejects.toMatchObject({ status: 403 });
+    const list = await svc.listDisputes(deskCtx('manager'));
+    expect(list.items.map((i: any) => i.disputeId)).toEqual(['dp_open', 'dp_won']);
+    expect(list.items[0]).toMatchObject({ open: true, needsResponse: true, daysLeft: 3, customerName: 'Pay Test', reasonLabel: 'Fraudulent', stripeUrl: 'https://dashboard.stripe.com/test/disputes/dp_open' });
+    expect(list.items[1]).toMatchObject({ open: false, statusLabel: 'Won', disputePaymentId: null });
+    expect(list).toMatchObject({ open: 1, needsResponse: 1 });
   });
 });
 
