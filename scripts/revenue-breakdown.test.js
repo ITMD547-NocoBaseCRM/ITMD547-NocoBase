@@ -12,7 +12,7 @@ installDom();
 const React = require('react');
 const antd = require('antd');
 const { act, cleanup, fireEvent, render, screen, within } = require('@testing-library/react');
-const { fixRefundRule, layoutBelow, targetsOf, OLD_RULE, NEW_RULE, BLOCK_MARKER } = require('./apply-revenue-breakdown');
+const { fixRefundRule, fixStatsCode, layoutBelow, targetsOf, OLD_RULE, NEW_RULE, BLOCK_MARKER } = require('./apply-revenue-breakdown');
 
 const CODE = fs.readFileSync(path.join(__dirname, 'ui', 'revenue-breakdown.js'), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
@@ -156,4 +156,29 @@ test('apply helpers: find the Earnings grids and put the breakdown right below t
   const layout = layoutBelow(all[1], 's1', 'new');
   assert.deepEqual(layout.rowOrder, ['a', 'bwRevenueRow', 'z']);
   assert.deepEqual(layout.rows.bwRevenueRow, [['new']]);
+});
+
+test('hour fix: every saved Statistics block patches once, still compiles, and reads hours in the offset actually sent', async () => {
+  const blocks = JSON.parse(fs.readFileSync(path.join(__dirname, 'backups', 'statistics-blocks.backup.json'), 'utf8'));
+  assert.equal(blocks.length, 7);
+  for (const b of blocks) {
+    const fixed = fixStatsCode(b.code);
+    assert.ok(fixed, `${b.uid} is a known version`);
+    assert.equal(fixStatsCode(fixed), fixed, `${b.uid} idempotent`);
+    assert.doesNotMatch(fixed, /Date\.UTC\(\+m\[1\], \+m\[2\] - 1, \+m\[3\], \+m\[4\]\)(?! - sentOffset)/, `${b.uid} converts every hour label`);
+    assert.doesNotThrow(() => new AsyncFunction('ctx', fixed), `${b.uid} compiles`);
+  }
+  // Run the patched Earnings query: the server labelled the 00:22 Chicago membership "2026-12-11 00" because the
+  // request went out with -06:00. It must land at 06:00 UTC (Dec 11 in Chicago), not 00:00 UTC (Dec 10).
+  const earnings = fixStatsCode(blocks.find((b) => b.uid === 'iig74ux0m0u').code);
+  const start = earnings.indexOf('const BW_QUERY_LIMIT');
+  const end = earnings.indexOf('// One row per customer');
+  const run = (sent) => {
+    const ctx = { api: { request: async (config) => ({ config: { ...config, headers: { ...config.headers, 'X-Timezone': sent } }, data: { data: [{ hour: '2026-12-11 00', amount: 49, count: 1, status: 'paid', paymentType: 'membership' }] } }) } };
+    const window = {};
+    return new Function('ctx', 'window', `${earnings.slice(start, end)}\nreturn bwFetchEntries(1, 2);`)(ctx, window);
+  };
+  assert.equal(new Date((await run('-06:00'))[0].ts).toISOString(), '2026-12-11T06:00:00.000Z');
+  assert.equal(new Date((await run('+00:00'))[0].ts).toISOString(), '2026-12-11T00:00:00.000Z', 'still right if the header is kept');
+  assert.equal(new Date((await run('-0500'))[0].ts).toISOString(), '2026-12-11T05:00:00.000Z');
 });

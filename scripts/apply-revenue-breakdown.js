@@ -2,6 +2,7 @@
 // and corrects the refund rule of the existing Statistics blocks (BW-STATS). Idempotent.
 //
 // Usage: yarn apply:revenue-breakdown [--check]
+// (also applies the Statistics fixes described below to every BW-STATS block)
 //
 // Refund rule fix: the BW-STATS blocks counted only `paid` rows of type refund as money returned. Refunds made since
 // Stripe payments (status `refunded`, negative amount) counted as 0, so Earnings stayed too high after a refund.
@@ -9,6 +10,10 @@
 // refund, or with a negative amount, is money returned whether it is `paid` (older sample rows) or `refunded`.
 // The original code of every block that is changed is written to scripts/backups/statistics-blocks.backup.json
 // first (only when that file does not exist yet, so the first original is kept).
+//
+// Hour fix: the blocks ask payments:query for hour labels with 'X-Timezone: +00:00' and read them as UTC, but the
+// app sends the browser's offset instead, so every payment was placed 6 hours early (midnight–6 a.m. payments on the
+// previous day). fixHourOffset() makes them read the offset the request was actually sent with.
 //
 // --check reports what would change and writes nothing. Same credentials and target rules as the other apply
 // scripts (.env: NOCOBASE_API_TOKEN or INIT_ROOT_EMAIL/INIT_ROOT_PASSWORD; NOCOBASE_API_URL).
@@ -52,6 +57,59 @@ function fixRefundRule(code) {
   if (code.includes(NEW_RULE)) return code;
   if (!code.includes(OLD_RULE)) return null;
   return code.replace(OLD_RULE, NEW_RULE);
+}
+
+const HELPER_ANCHOR = 'const BW_QUERY_LIMIT = 20000;\n';
+const HELPER = `const BW_QUERY_LIMIT = 20000;
+// Hour labels come back in the time zone the request was actually sent with. The app can replace the
+// 'X-Timezone: +00:00' asked for below with the browser's offset, so read the offset that was sent and convert from it.
+const bwSentOffsetMs = (res) => {
+  const hdr = res && res.config && res.config.headers;
+  const raw = hdr ? (typeof hdr.get === 'function' ? hdr.get('X-Timezone') : hdr['X-Timezone'] || hdr['x-timezone']) : null;
+  const m = /^([+-])(\\d{2}):?(\\d{2})$/.exec(String(raw || '+00:00').trim());
+  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) * 60000 : 0;
+};
+`;
+const EDITS = [
+  // Earnings: one query
+  [`  }).then((res) => {
+    const rows = (res && res.data && res.data.data) || [];
+    if (rows.length >= BW_QUERY_LIMIT) throw new Error('Too much data for this range. Choose a shorter range.');
+    return rows.map((r) => {`, `  }).then((res) => {
+    const rows = (res && res.data && res.data.data) || [];
+    if (rows.length >= BW_QUERY_LIMIT) throw new Error('Too much data for this range. Choose a shorter range.');
+    const sentOffset = bwSentOffsetMs(res);
+    return rows.map((r) => {`],
+  [`      return { ts: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4]), amount: Number(r.amount) || 0, count: Number(r.count) || 0, status: r.status, paymentType: r.paymentType };`,
+   `      return { ts: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4]) - sentOffset, amount: Number(r.amount) || 0, count: Number(r.count) || 0, status: r.status, paymentType: r.paymentType };`],
+];
+const STAFF_EDITS = [
+  [`const bwHourRow = (r) => {`, `const bwHourRow = (r, sentOffset = 0) => {`],
+  [`  return { ts: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4]), amount: Number(r.amount) || 0, count: Number(r.count) || 0, status: r.status, paymentType: r.paymentType, staffId: r.staffId == null ? null : r.staffId };`,
+   `  return { ts: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4]) - sentOffset, amount: Number(r.amount) || 0, count: Number(r.count) || 0, status: r.status, paymentType: r.paymentType, staffId: r.staffId == null ? null : r.staffId };`],
+  [`    .then((res) => { const rows = (res && res.data && res.data.data) || []; if (rows.length >= BW_QUERY_LIMIT) throw new Error('Too much data for this range. Choose a shorter range.'); return rows; });`,
+   `    .then((res) => { const rows = (res && res.data && res.data.data) || []; if (rows.length >= BW_QUERY_LIMIT) throw new Error('Too much data for this range. Choose a shorter range.'); rows.sentOffset = bwSentOffsetMs(res); return rows; });`],
+  [`pays: pays.map(bwHourRow), noAppt: noAppt.map(bwHourRow)`,
+   `pays: pays.map((r) => bwHourRow(r, pays.sentOffset)), noAppt: noAppt.map((r) => bwHourRow(r, noAppt.sentOffset))`],
+];
+const MARK = 'const bwSentOffsetMs = (res) => {';
+
+/** Returns the fixed code, the same code when already fixed, or null when the code is not a known version. */
+function fixHourOffset(code) {
+  if (code.includes(MARK)) return code;
+  const once = (c, [a, b]) => (c.split(a).length === 2 ? c.replace(a, b) : null);
+  let out = once(code, [HELPER_ANCHOR, HELPER]);
+  if (!out) return null;
+  for (const e of EDITS) { out = once(out, e); if (!out) return null; }
+  if (out.includes('const bwHourRow = (r) => {')) for (const e of STAFF_EDITS) { out = once(out, e); if (!out) return null; }
+  if (/Date\.UTC\(\+m\[1\], \+m\[2\] - 1, \+m\[3\], \+m\[4\]\)(?! - sentOffset)/.test(out)) return null; // every hour label converted
+  return out;
+}
+
+/** Both Statistics fixes; null when the code is not a known version. */
+function fixStatsCode(code) {
+  const a = fixRefundRule(code);
+  return a === null ? null : fixHourOffset(a);
 }
 
 /** Statistics blocks, and the grids of the Earnings tabs (the BW-STATS block that shows earnings) with any existing breakdown. */
@@ -106,7 +164,7 @@ async function main() {
   if (!grids.length) throw new Error('No Statistics → Earnings block found');
 
   const report = { rule: [], breakdown: [] };
-  const toFix = stats.map((m) => ({ m, fixed: fixRefundRule(codeOf(m)) }));
+  const toFix = stats.map((m) => ({ m, fixed: fixStatsCode(codeOf(m)) }));
   const unknown = toFix.filter((x) => x.fixed === null).map((x) => x.m.uid);
   const changing = toFix.filter((x) => x.fixed !== null && x.fixed !== codeOf(x.m));
   if (!check && changing.length && !fs.existsSync(BACKUP)) {
@@ -116,7 +174,7 @@ async function main() {
   for (const { m, fixed } of toFix) {
     if (fixed === null) report.rule.push({ block: m.uid, status: 'unknown version (left alone)' });
     else if (fixed === codeOf(m)) report.rule.push({ block: m.uid, status: 'up to date' });
-    else if (check) report.rule.push({ block: m.uid, status: 'old refund rule (would fix)' });
+    else if (check) report.rule.push({ block: m.uid, status: 'outdated (would fix)' });
     else {
       const stepParams = { ...m.stepParams, jsSettings: { ...m.stepParams.jsSettings, runJs: { ...m.stepParams.jsSettings.runJs, code: fixed } } };
       const updated = await client.request(`flowModels:update?filterByTk=${m.uid}`, { method: 'POST', body: { stepParams } });
@@ -157,4 +215,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { BLOCK_MARKER, NEW_RULE, OLD_RULE, fixRefundRule, layoutBelow, readCode, targetsOf };
+module.exports = { BLOCK_MARKER, NEW_RULE, OLD_RULE, fixHourOffset, fixRefundRule, fixStatsCode, layoutBelow, readCode, targetsOf };
