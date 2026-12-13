@@ -280,9 +280,11 @@ export class StripeProvider implements PaymentProvider {
     const pi = await this.client.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge.balance_transaction'] });
     const charge = pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
     const bt = charge?.balance_transaction && typeof charge.balance_transaction === 'object' ? charge.balance_transaction : null;
+    // Online cards report under `card`, card-reader payments under `card_present`.
+    const card = charge?.payment_method_details?.card || charge?.payment_method_details?.card_present || null;
     return {
       chargeId: charge?.id ?? null, receiptUrl: charge?.receipt_url ?? null, feeCents: bt ? bt.fee ?? null : null,
-      cardBrand: charge?.payment_method_details?.card?.brand ?? null, cardLast4: charge?.payment_method_details?.card?.last4 ?? null,
+      cardBrand: card?.brand ?? null, cardLast4: card?.last4 ?? null,
     };
   }
 
@@ -354,7 +356,7 @@ export class StripeProvider implements PaymentProvider {
 
   async createCardPresentIntent(input: { amountCents: number; currency: string; description: string; metadata: Record<string, string>; idempotencyKey: string }) {
     const pi = await this.client.paymentIntents.create(
-      { amount: input.amountCents, currency: input.currency, payment_method_types: ['card_present'], capture_method: 'automatic', description: input.description, metadata: input.metadata },
+      { amount: input.amountCents, currency: input.currency, allowed_payment_method_types: ['card_present'], capture_method: 'automatic', description: input.description, metadata: input.metadata },
       { idempotencyKey: input.idempotencyKey },
     );
     return mapIntent(pi);

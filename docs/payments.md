@@ -480,7 +480,10 @@ All online appointment payment flows have now been executed live in Stripe test 
 ### Card readers (December 13, 2026)
 
 - Server tests (container copy, vitest): 94/94, including `terminal.test.ts` and 4 reader cases in `service.test.ts` (setup roles and location address, approved card recorded once also when the webhook arrives, declined/cancel/offline reader record nothing, card-at-the-desk in revenue). Panel tests: `appointment-payments` 14/14. Payment Settings page type-checks.
-- Live: the server added `paymentAttempts.providerReaderId`; `cardReaders:setup` reaches Stripe (test mode, no locations or readers yet); the 5 appointment payment panels run v4. Not yet run live: adding a simulated reader (needs the salon address) and a charge on it; the Payment Settings section needs a `yarn dev` restart (the client watcher did not rebuild).
+- Live: the server added `paymentAttempts.providerReaderId`; after a `yarn dev` restart the Payment Settings page shows Card readers. A simulated reader "Front desk" (simulated WisePOS E) was registered at location Beauty Within Chicago, 1743 W. 18th St, Chicago, IL 60608 (owner's address).
+- Found live and fixed: Stripe API 2026-11-18 no longer accepts `payment_method_types` on PaymentIntents; card-present intents now pass `allowed_payment_method_types: ['card_present']` (Stripe changelog 2026-09-30). Card-reader charges report the card under `payment_method_details.card_present`; brand and last four are now read from there too.
+- Live results on Pay Test's appointments: approved card for the $10.00 balance, recorded once (card, Stripe, receipt URL), balance $0.00; a $5.00 charge declined on the reader ("Your card was declined.", nothing recorded); a $5.00 charge cancelled while waiting (nothing recorded). Staff 403 on `cardReaders:list`; Receptionist 200 on `list`, 403 on `setup`.
+- Note for testing: signing in as another user through the same browser (e.g. `auth:signIn` for the test accounts) rebinds the browser's Clerk session and signs the admin out; test other roles in a separate browser profile.
 
 ## 9. Not built yet (next phases)
 
