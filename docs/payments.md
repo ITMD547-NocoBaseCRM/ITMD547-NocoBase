@@ -270,6 +270,14 @@ Stripe retries, and the membership is cancelled after the last failed retry; mem
 - A **failed** payout notifies Admin and Manager (Stripe returns the money to the balance; fix the bank details in Stripe).
 - Payments page: **Show payouts to the bank** lists the payouts arriving in the chosen date range (arrival date, amount, status, payments, refunds, disputes, Stripe fees, check, Stripe link); each payout opens to its lines with the customer and whether it was found in the CRM. Receptionist and Staff get 403 (the section is hidden).
 
+### Card readers (Stripe Terminal, server-driven)
+
+- **Owner decisions (Dec 13, 2026):** Admin, Manager and Receptionist can charge on a reader (Staff cannot); Admin and Manager set readers up. Built and tested with Stripe's simulated reader; a real reader (e.g. WisePOS E / S700) is registered with the code it shows.
+- **Setup** (Settings → Payment Settings → Card readers): readers belong to a Stripe Terminal location, which needs the salon's name and address (entered once for the first reader, or `STRIPE_TERMINAL_LOCATION_ID`). "Add simulated reader" exists in test mode only.
+- **At the desk** (appointment → Payments → **Charge on card reader**): choose the reader and amount (the outstanding balance, at most that, at least $0.50). The server creates a card-present PaymentIntent and a payment attempt (source `card_reader`) and sends it to the reader; the dialog follows it every 2 seconds. Approved: recorded once as a card payment (method `card`, provider stripe, with card brand, receipt and Stripe fee), the appointment is updated. Declined or cancelled: nothing is charged and nothing is recorded. In test mode the dialog has **Simulate approved card** / **Simulate declined card**.
+- The `payment_intent.succeeded` webhook also records it (closing the browser loses nothing); the minute sweep closes reader payments still waiting after 10 minutes (records them if paid). Amount, currency and test/live mode are checked against the attempt before recording. Reader payments count as **card at the desk** in the revenue breakdown.
+- Actions: `cardReaders:setup / addReader` (Admin, Manager), `cardReaders:list / charge / status / cancel / simulateTap` (Admin, Manager, Receptionist).
+
 ### Refunds (`paymentAdmin:refund`, Admin and Manager only)
 
 - **Rules:** a reason is required, plus a submission key. At most the payment's remaining refundable amount, counting
@@ -310,7 +318,7 @@ Staff never receive `payments`, `paymentStatus`, prices or spend totals (financi
 
 1. Install the SDK (§2) and add `STRIPE_SECRET_KEY=sk_test_…` to `.env`.
 2. Install the Stripe CLI, then run `stripe login` and
-   `stripe listen --forward-to localhost:13000/api/stripe/webhook --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,charge.refunded,refund.created,refund.updated,refund.failed,charge.dispute.created,charge.dispute.updated,charge.dispute.closed,payout.created,payout.updated,payout.paid,payout.failed,payout.canceled,invoice.paid,invoice.payment_failed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted`
+   `stripe listen --forward-to localhost:13000/api/stripe/webhook --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,charge.refunded,refund.created,refund.updated,refund.failed,charge.dispute.created,charge.dispute.updated,charge.dispute.closed,payout.created,payout.updated,payout.paid,payout.failed,payout.canceled,payment_intent.succeeded,invoice.paid,invoice.payment_failed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted`
    (current Stripe CLI versions require `--events`; these are the events the CRM handles). Copy the printed `whsec_…` into
    `STRIPE_WEBHOOK_SECRET`.
 3. Restart the server. Settings → Payment Settings shows **Connected · Test mode**. Switch on "Accept online payments".
@@ -469,8 +477,12 @@ All online appointment payment flows have now been executed live in Stripe test 
 - Live: the server created `paymentPayouts` and `paymentPayoutLines`; Sync with Stripe reached Stripe and found no payouts in the test account for the last 90 days (the sandbox had not paid out yet; the owner added a test bank account on Dec 13, so automatic test payouts start on Stripe's schedule); the Payments page shows the empty payouts section. Matching against real payout lines is not run live yet.
 - Live (disputes, continued): the disputed $11.00 payment shows "Disputed: Needs response" with no Refund button and `paymentAdmin:refund` answers 409 `disputed`. Lost dispute (owner accepted the test dispute in Stripe at 10:29 p.m.): the dispute is `lost` with fee $15.00 and closedAt set; one payments row was written (status refunded, type dispute, −$11.00, processingFee $15.00, refundOfPaymentId = the disputed payment); the original $11.00 payment is unchanged; the appointment shows $11.00 owed again; the revenue breakdown for Dec 12 shows $11.00 received and $11.00 returned under Services and deposits, fees $15.62 (card fee $0.62 + dispute fee $15.00), net after fees −$15.62.
 
+### Card readers (December 13, 2026)
+
+- Server tests (container copy, vitest): 94/94, including `terminal.test.ts` and 4 reader cases in `service.test.ts` (setup roles and location address, approved card recorded once also when the webhook arrives, declined/cancel/offline reader record nothing, card-at-the-desk in revenue). Panel tests: `appointment-payments` 14/14. Payment Settings page type-checks.
+- Live: the server added `paymentAttempts.providerReaderId`; `cardReaders:setup` reaches Stripe (test mode, no locations or readers yet); the 5 appointment payment panels run v4. Not yet run live: adding a simulated reader (needs the salon address) and a charge on it; the Payment Settings section needs a `yarn dev` restart (the client watcher did not rebuild).
+
 ## 9. Not built yet (next phases)
 
-- Stripe Terminal (no hardware; simulated readers in test mode).
 - Customer Portal (skipped for now).
 - Tips and taxes (none are approved).

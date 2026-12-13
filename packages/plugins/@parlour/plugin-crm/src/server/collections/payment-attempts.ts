@@ -12,7 +12,7 @@ export default defineCollection({
   fields: [
     // appointment_full | appointment_deposit | appointment_balance
     { type: 'string', name: 'purpose' },
-    // online_booking | payment_link
+    // online_booking | payment_link | card_reader
     { type: 'string', name: 'source' },
     // created | open | succeeded | expired | failed | cancelled | exception
     { type: 'string', name: 'status', defaultValue: 'created', index: true },
@@ -38,5 +38,7 @@ export default defineCollection({
     { type: 'bigInt', name: 'convertsMembershipId' },
     // Package payment links (purpose package_purchase).
     { type: 'bigInt', name: 'packagePurchaseId' },
+    // Card reader payments (source card_reader): the Stripe Terminal reader the payment was sent to.
+    { type: 'string', name: 'providerReaderId' },
   ],
 });

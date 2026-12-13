@@ -10,6 +10,7 @@ import { MEMBERSHIP_PURPOSE, MembershipBilling } from './memberships';
 import { PACKAGE_PURPOSE, PackageCredits } from './packages';
 import { DISPUTE_OPEN, PaymentDisputes, STATUS_LABELS as DISPUTE_LABELS } from './disputes';
 import { PaymentPayouts } from './payouts';
+import { CardReaders, READER_SOURCE } from './terminal';
 import { RangeError_, addDays as addDaysYmd, breakdown, resolveRange, startOfDay, validTimeZone, ymdIn } from './revenue';
 import { ReportQueryError, filterRows, pageOf, parseReportQuery, toReportRow, totalsOf } from './report';
 import { canMoveAttempt, checkoutOutcome, refundOutcome, summarize } from './status';
@@ -50,6 +51,7 @@ export class PaymentService {
   private packageCredits?: PackageCredits;
   private paymentDisputes?: PaymentDisputes;
   private paymentPayouts?: PaymentPayouts;
+  private cardReaders?: CardReaders;
 
   constructor(private readonly app: Application) {}
 
@@ -79,6 +81,36 @@ export class PaymentService {
       this.paymentDisputes = new PaymentDisputes(this.app, this as any, { finance: FINANCE_ROLES }, (code, message, status) => new PaymentError(code, message, status));
     }
     return this.paymentDisputes;
+  }
+
+  get readers(): CardReaders {
+    if (!this.cardReaders) {
+      this.cardReaders = new CardReaders(this.app, this as any, { desk: DESK_ROLES, finance: FINANCE_ROLES, mode: this.config.mode, locationId: this.config.terminalLocationId }, (code, message, status) => new PaymentError(code, message, status));
+    }
+    return this.cardReaders;
+  }
+
+  /** Card reader actions (cardReaders:*). */
+  async cardReader(ctx: any, action: string, input: any) {
+    const actor = this.actor(ctx);
+    switch (action) {
+      case 'setup':
+        return this.readers.setup(actor);
+      case 'addReader':
+        return this.readers.addReader(actor, input);
+      case 'list':
+        return this.readers.readers(actor);
+      case 'charge':
+        return this.readers.charge(actor, input);
+      case 'status':
+        return this.readers.status(actor, input?.attemptId);
+      case 'cancel':
+        return this.readers.cancel(actor, input?.attemptId);
+      case 'simulateTap':
+        return this.readers.simulateTap(actor, input?.attemptId, input?.decline === true);
+      default:
+        throw new PaymentError('request', 'Unknown action.', 400);
+    }
   }
 
   get payouts(): PaymentPayouts {
@@ -587,6 +619,13 @@ export class PaymentService {
         await this.payouts.onEvent(event.type, obj);
         return true;
       }
+      case 'payment_intent.succeeded': {
+        // Card reader payments (Checkout payments are recorded from checkout.session.completed).
+        if (obj?.metadata?.source !== READER_SOURCE) return false;
+        const provider = this.provider();
+        if (provider) await this.readers.record(await provider.retrieveIntent(obj.id));
+        return true;
+      }
       case 'charge.dispute.created':
       case 'charge.dispute.updated':
       case 'charge.dispute.closed':
@@ -1016,6 +1055,7 @@ export class PaymentService {
       })).map(plain);
       for (const p of noFee) await this.enrichPayment(p.id, p.providerPaymentIntentId).catch(() => undefined);
       await this.packages.expireDue().catch(() => undefined);
+      await this.readers.sweepOpen().catch(() => undefined);
     } finally {
       this.sweeping = false;
     }

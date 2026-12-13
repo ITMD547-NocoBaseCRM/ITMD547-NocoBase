@@ -253,3 +253,78 @@ test('apply helper: finds each appointment Details drawer grid once and recognis
   assert.equal(found[0].grid.uid, 'g1');
   assert.equal(found[0].existing.uid, 'j1');
 });
+
+test('card reader: send the balance to a simulated reader, follow it, approved card closes with success', async () => {
+  let outcome = 'waiting';
+  const readers = { testMode: true, readers: [{ id: 'tmr_1', label: 'Front desk', status: 'online', simulated: true, busy: false }, { id: 'tmr_2', label: 'Back room', status: 'offline', simulated: false, busy: false }] };
+  const { requests } = await mount({
+    onAction: (c) => {
+      if (c.url === 'cardReaders:list') return readers;
+      if (c.url === 'cardReaders:charge') return { attemptId: '77', amountCents: 10900 };
+      if (c.url === 'cardReaders:simulateTap') { outcome = 'succeeded'; return { ok: true }; }
+      if (c.url === 'cardReaders:status') return { outcome };
+      return {};
+    },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Charge on card reader' }));
+  await settle();
+  const dialog = screen.getByRole('dialog');
+  assert.ok(within(dialog).getByLabelText(/Back room · offline/).disabled, 'an offline reader cannot be chosen');
+  assert.equal(within(dialog).getByLabelText('Amount to charge').value, '109.00');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Send to reader' }));
+  await settle();
+  const charge = requests.find((r) => r.url === 'cardReaders:charge').data;
+  assert.equal(charge.appointmentId, '42');
+  assert.equal(charge.readerId, 'tmr_1');
+  assert.equal(charge.amount, '109.00');
+  assert.match(charge.idempotencyKey, /^[A-Za-z0-9_-]{16,80}$/);
+  assert.ok(within(dialog).getByText('Waiting for the card on Front desk: $109.00'));
+  assert.equal(within(dialog).queryByRole('button', { name: 'Close' }), null, 'cannot walk away while the reader waits');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Simulate approved card' }));
+  await settle(2300);
+  assert.ok(within(dialog).getByText('$109.00 paid on the card reader.'));
+  assert.ok(requests.filter((r) => r.url === 'appointmentPayments:summary').length >= 2, 'the panel reloads');
+});
+
+test('card reader: a declined card says nothing was charged and Try again uses a new key; Cancel stops it', async () => {
+  let outcome = 'waiting';
+  const { requests } = await mount({
+    onAction: (c) => {
+      if (c.url === 'cardReaders:list') return { testMode: true, readers: [{ id: 'tmr_1', label: 'Front desk', status: 'online', simulated: true, busy: false }] };
+      if (c.url === 'cardReaders:charge') return { attemptId: String(requests.filter((r) => r.url === 'cardReaders:charge').length), amountCents: 10900 };
+      if (c.url === 'cardReaders:simulateTap') { outcome = c.data.decline ? 'failed' : 'succeeded'; return { ok: true }; }
+      if (c.url === 'cardReaders:status') return outcome === 'failed' ? { outcome, message: 'Your card was declined.' } : { outcome };
+      if (c.url === 'cardReaders:cancel') return { outcome: 'cancelled' };
+      return {};
+    },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Charge on card reader' }));
+  await settle();
+  const dialog = screen.getByRole('dialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Send to reader' }));
+  await settle();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Simulate declined card' }));
+  await settle(2300);
+  assert.ok(within(dialog).getByText('Your card was declined.'));
+  assert.ok(within(dialog).getByText('Nothing was charged.'));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }));
+  await settle();
+  outcome = 'waiting';
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Send to reader' }));
+  await settle();
+  const keys = requests.filter((r) => r.url === 'cardReaders:charge').map((r) => r.data.idempotencyKey);
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel payment' }));
+  await settle();
+  assert.equal(requests.find((r) => r.url === 'cardReaders:cancel').data.attemptId, '2');
+  assert.ok(within(dialog).getByText('Payment cancelled. Nothing was charged.'));
+});
+
+test('card reader: not offered for a cancelled appointment or when nothing is owed', async () => {
+  await mount({ summary: { ...BASE, outstandingCents: 0, paymentStatus: 'paid', paidCents: 13900, netCents: 13900 } });
+  assert.equal(screen.queryByRole('button', { name: 'Charge on card reader' }), null);
+  cleanup();
+  await mount({ summary: { ...BASE, appointmentStatus: 'cancelled' } });
+  assert.equal(screen.queryByRole('button', { name: 'Charge on card reader' }), null);
+});

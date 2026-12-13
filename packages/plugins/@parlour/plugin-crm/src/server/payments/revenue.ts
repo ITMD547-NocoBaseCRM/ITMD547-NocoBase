@@ -80,8 +80,8 @@ export function ownCategory(p: Pay): CategoryKey {
 
 export function methodOf(p: Pay): MethodKey {
   const m = String(p.paymentMethod || '');
+  if (m === 'card') return 'card'; // includes Stripe card-reader payments at the desk
   if (p.paymentProvider === 'stripe' || m === 'onlineCard') return 'online';
-  if (m === 'card') return 'card';
   if (m === 'cash' || m === 'mobilePayment' || m === 'bankTransfer') return m;
   return 'other';
 }

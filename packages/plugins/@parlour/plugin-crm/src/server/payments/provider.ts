@@ -71,6 +71,34 @@ export interface ProviderBalanceLine {
   description: string | null;
 }
 
+/** A Stripe Terminal reader (server-driven). */
+export interface ProviderReader {
+  id: string;
+  label: string | null;
+  deviceType: string | null;
+  status: string | null; // online | offline
+  locationId: string | null;
+  serialNumber: string | null;
+  simulated: boolean;
+  action: { type: string | null; status: string | null; failureMessage: string | null; paymentIntentId: string | null } | null;
+}
+export interface ProviderLocation {
+  id: string;
+  displayName: string;
+  address: { line1: string | null; city: string | null; state: string | null; postalCode: string | null; country: string | null };
+}
+/** A card-present PaymentIntent, as far as the CRM needs it. */
+export interface ProviderIntent {
+  id: string;
+  status: string; // requires_payment_method | requires_confirmation | requires_capture | processing | succeeded | canceled
+  amount: number;
+  amountReceived: number;
+  currency: string;
+  livemode: boolean;
+  metadata: Record<string, string>;
+  lastError: string | null;
+}
+
 export interface PaymentProvider {
   readonly name: 'stripe';
   createCheckoutSession(req: CheckoutRequest): Promise<ProviderCheckout>;
@@ -90,6 +118,19 @@ export interface PaymentProvider {
   listPayouts(input: { createdGte: number; limit: number }): Promise<ProviderPayout[]>;
   retrievePayout(id: string): Promise<ProviderPayout>;
   payoutLines(payoutId: string, max: number): Promise<ProviderBalanceLine[]>;
+  // Stripe Terminal (server-driven readers)
+  listLocations(): Promise<ProviderLocation[]>;
+  createLocation(input: { displayName: string; line1: string; city: string; state: string; postalCode: string; country: string }): Promise<ProviderLocation>;
+  listReaders(): Promise<ProviderReader[]>;
+  registerReader(input: { registrationCode: string; label: string; locationId: string }): Promise<ProviderReader>;
+  retrieveReader(id: string): Promise<ProviderReader>;
+  createCardPresentIntent(input: { amountCents: number; currency: string; description: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<ProviderIntent>;
+  retrieveIntent(id: string): Promise<ProviderIntent>;
+  cancelIntent(id: string): Promise<ProviderIntent>;
+  processOnReader(readerId: string, paymentIntentId: string): Promise<ProviderReader>;
+  cancelReaderAction(readerId: string): Promise<ProviderReader>;
+  /** Test mode only: present a test card on a simulated reader. */
+  simulateCardTap(readerId: string, decline: boolean): Promise<ProviderReader>;
 }
 
 let sdk: any | undefined;
@@ -283,6 +324,64 @@ export class StripeProvider implements PaymentProvider {
     return out;
   }
 
+  async listLocations(): Promise<ProviderLocation[]> {
+    const out: ProviderLocation[] = [];
+    for await (const l of this.client.terminal.locations.list({ limit: 100 })) out.push(mapLocation(l));
+    return out;
+  }
+
+  async createLocation(input: { displayName: string; line1: string; city: string; state: string; postalCode: string; country: string }) {
+    const l = await this.client.terminal.locations.create({
+      display_name: input.displayName,
+      address: { line1: input.line1, city: input.city, state: input.state, postal_code: input.postalCode, country: input.country },
+    });
+    return mapLocation(l);
+  }
+
+  async listReaders(): Promise<ProviderReader[]> {
+    const out: ProviderReader[] = [];
+    for await (const r of this.client.terminal.readers.list({ limit: 100 })) out.push(mapReader(r));
+    return out;
+  }
+
+  async registerReader(input: { registrationCode: string; label: string; locationId: string }) {
+    return mapReader(await this.client.terminal.readers.create({ registration_code: input.registrationCode, label: input.label, location: input.locationId }));
+  }
+
+  async retrieveReader(id: string) {
+    return mapReader(await this.client.terminal.readers.retrieve(id));
+  }
+
+  async createCardPresentIntent(input: { amountCents: number; currency: string; description: string; metadata: Record<string, string>; idempotencyKey: string }) {
+    const pi = await this.client.paymentIntents.create(
+      { amount: input.amountCents, currency: input.currency, payment_method_types: ['card_present'], capture_method: 'automatic', description: input.description, metadata: input.metadata },
+      { idempotencyKey: input.idempotencyKey },
+    );
+    return mapIntent(pi);
+  }
+
+  async retrieveIntent(id: string) {
+    return mapIntent(await this.client.paymentIntents.retrieve(id));
+  }
+
+  async cancelIntent(id: string) {
+    return mapIntent(await this.client.paymentIntents.cancel(id));
+  }
+
+  async processOnReader(readerId: string, paymentIntentId: string) {
+    return mapReader(await this.client.terminal.readers.processPaymentIntent(readerId, { payment_intent: paymentIntentId }));
+  }
+
+  async cancelReaderAction(readerId: string) {
+    return mapReader(await this.client.terminal.readers.cancelAction(readerId));
+  }
+
+  async simulateCardTap(readerId: string, decline: boolean) {
+    if (this.config.mode === 'live') throw new Error('Simulated card taps are only for test mode.');
+    const params = decline ? { type: 'card_present', card_present: { number: '4000000000000002' } } : { type: 'card_present' };
+    return mapReader(await this.client.testHelpers.terminal.readers.presentPaymentMethod(readerId, params));
+  }
+
   verifyWebhook(rawBody: Buffer, signature: string) {
     if (!this.config.webhookSecret) throw new Error('Webhook secret not configured');
     return this.client.webhooks.constructEvent(rawBody, signature, this.config.webhookSecret);
@@ -300,5 +399,28 @@ function mapPayout(p: any): ProviderPayout {
   return {
     id: p.id, amount: p.amount, currency: p.currency, status: p.status, arrivalDate: p.arrival_date ?? null, created: p.created,
     automatic: p.automatic !== false, method: p.method ?? null, failureMessage: p.failure_message ?? null, livemode: !!p.livemode,
+  };
+}
+
+function mapReader(r: any): ProviderReader {
+  const a = r.action || null;
+  const pi = a?.process_payment_intent?.payment_intent;
+  return {
+    id: r.id, label: r.label ?? null, deviceType: r.device_type ?? null, status: r.status ?? null,
+    locationId: typeof r.location === 'string' ? r.location : r.location?.id ?? null, serialNumber: r.serial_number ?? null,
+    simulated: String(r.device_type || '').startsWith('simulated') || /^SIMULATOR/i.test(String(r.serial_number || '')),
+    action: a ? { type: a.type ?? null, status: a.status ?? null, failureMessage: a.failure_message ?? null, paymentIntentId: typeof pi === 'string' ? pi : pi?.id ?? null } : null,
+  };
+}
+
+function mapLocation(l: any): ProviderLocation {
+  const a = l.address || {};
+  return { id: l.id, displayName: l.display_name, address: { line1: a.line1 ?? null, city: a.city ?? null, state: a.state ?? null, postalCode: a.postal_code ?? null, country: a.country ?? null } };
+}
+
+function mapIntent(pi: any): ProviderIntent {
+  return {
+    id: pi.id, status: pi.status, amount: pi.amount, amountReceived: pi.amount_received ?? 0, currency: pi.currency, livemode: !!pi.livemode,
+    metadata: pi.metadata || {}, lastError: pi.last_payment_error?.message ?? null,
   };
 }

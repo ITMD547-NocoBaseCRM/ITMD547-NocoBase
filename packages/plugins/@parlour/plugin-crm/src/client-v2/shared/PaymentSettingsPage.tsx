@@ -119,6 +119,8 @@ export function PaymentSettingsPage({ api }: { api: Api }) {
       </Card>
 
       <PackagesCard api={api} />
+
+      <CardReadersCard api={api} />
     </Space>
   );
 }
@@ -238,6 +240,128 @@ function PackagesCard({ api }: { api: Api }) {
           },
         ]}
       />
+    </Card>
+  );
+}
+
+type Reader = { id: string; label: string | null; deviceType: string | null; status: string | null; locationId: string | null; simulated: boolean; action: { status: string | null } | null };
+type Location = { id: string; displayName: string; address: { line1: string | null; city: string | null; state: string | null; postalCode: string | null } };
+type ReaderSetup = { mode: 'test' | 'live' | null; fixedLocationId: string | null; locations: Location[]; readers: Reader[] };
+
+/**
+ * Card readers (Stripe Terminal, Admin / Manager). Readers are registered in Stripe under a location (the salon's
+ * address, which Stripe requires). In test mode a simulated reader can be added to try card payments at the desk.
+ */
+function CardReadersCard({ api }: { api: Api }) {
+  const [data, setData] = useState<ReaderSetup | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState<null | 'simulated' | 'real'>(null);
+  const [form, setForm] = useState({ label: '', registrationCode: '', locationId: '', displayName: '', line1: '', city: '', state: '', postalCode: '' });
+  const [saving, setSaving] = useState(false);
+  const call = async (action: string, values?: any) => (await api.request({ url: `cardReaders:${action}`, method: 'post', data: values || {}, skipNotify: true }))?.data?.data;
+  const load = async () => {
+    try {
+      const d: ReaderSetup = await call('setup');
+      setData(d);
+      setForm((f) => ({ ...f, locationId: f.locationId || d.fixedLocationId || d.locations[0]?.id || '' }));
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  if (error) return <Alert type="info" showIcon message="Card readers" description={error} />;
+  if (!data) return <Spin />;
+  const needsLocation = !data.fixedLocationId && !form.locationId;
+  const set = (k: keyof typeof form) => (e: any) => setForm({ ...form, [k]: e?.target ? e.target.value : e });
+  const add = async () => {
+    setSaving(true);
+    try {
+      await call('addReader', {
+        simulated: adding === 'simulated',
+        label: form.label,
+        registrationCode: form.registrationCode,
+        locationId: form.locationId || undefined,
+        address: needsLocation ? { displayName: form.displayName, line1: form.line1, city: form.city, state: form.state, postalCode: form.postalCode, country: 'US' } : undefined,
+      });
+      message.success('Reader added.');
+      setAdding(null);
+      setForm((f) => ({ ...f, label: '', registrationCode: '' }));
+      await load();
+    } catch (e) {
+      message.error(errText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const locName = (id: string | null) => data.locations.find((l) => l.id === id)?.displayName || id || '';
+
+  return (
+    <Card
+      size="small"
+      title="Card readers"
+      extra={
+        <Space>
+          {data.mode !== 'live' && <Button onClick={() => setAdding('simulated')}>Add simulated reader</Button>}
+          <Button onClick={() => setAdding('real')}>Register a reader</Button>
+        </Space>
+      }
+    >
+      <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+        Card readers take card payments at the desk (Admin, Manager and Receptionist, from the appointment's Payments panel). Payments made on a reader are recorded automatically.
+        {data.mode !== 'live' && ' In test mode, a simulated reader lets you try it without hardware.'}
+      </Typography.Paragraph>
+      <Table<Reader>
+        size="small"
+        rowKey="id"
+        pagination={false}
+        dataSource={data.readers}
+        locale={{ emptyText: 'No card readers yet.' }}
+        columns={[
+          { title: 'Reader', dataIndex: 'label', key: 'label', render: (v, r) => <Space>{v || r.id}{r.simulated && <Tag color="blue">Simulated</Tag>}</Space> },
+          { title: 'Device', dataIndex: 'deviceType', key: 'device' },
+          { title: 'Location', dataIndex: 'locationId', key: 'location', render: (v) => locName(v) },
+          { title: 'Status', dataIndex: 'status', key: 'status', render: (v) => <Tag color={v === 'online' ? 'green' : 'default'}>{v === 'online' ? 'Online' : 'Offline'}</Tag> },
+        ]}
+      />
+      {adding && (
+        <div style={{ marginTop: 12, padding: 12, border: '1px solid #f0f0f0', borderRadius: 8 }}>
+          <Typography.Text strong>{adding === 'simulated' ? 'Add a simulated reader (test mode)' : 'Register a reader'}</Typography.Text>
+          <Space direction="vertical" style={{ width: '100%', marginTop: 8 }}>
+            <Input aria-label="Reader name" placeholder="Name, e.g. Front desk" value={form.label} onChange={set('label')} maxLength={60} />
+            {adding === 'real' && (
+              <Input aria-label="Registration code" placeholder="Registration code shown on the reader" value={form.registrationCode} onChange={set('registrationCode')} />
+            )}
+            {!data.fixedLocationId && data.locations.length > 0 && (
+              <Select
+                aria-label="Location"
+                value={form.locationId || undefined}
+                onChange={set('locationId')}
+                options={data.locations.map((l) => ({ value: l.id, label: `${l.displayName}${l.address.line1 ? ` · ${l.address.line1}, ${l.address.city}` : ''}` }))}
+                style={{ width: '100%' }}
+              />
+            )}
+            {needsLocation && (
+              <>
+                <Typography.Text type="secondary">Stripe needs the salon's address for the reader location (first reader only).</Typography.Text>
+                <Input aria-label="Location name" placeholder="Salon name" value={form.displayName} onChange={set('displayName')} />
+                <Input aria-label="Street address" placeholder="Street address" value={form.line1} onChange={set('line1')} />
+                <Space wrap>
+                  <Input aria-label="City" placeholder="City" value={form.city} onChange={set('city')} />
+                  <Input aria-label="State" placeholder="State (e.g. IL)" value={form.state} onChange={set('state')} style={{ width: 120 }} />
+                  <Input aria-label="ZIP code" placeholder="ZIP code" value={form.postalCode} onChange={set('postalCode')} style={{ width: 120 }} />
+                </Space>
+              </>
+            )}
+            <Space>
+              <Button type="primary" loading={saving} onClick={add}>{adding === 'simulated' ? 'Add simulated reader' : 'Register reader'}</Button>
+              <Button onClick={() => setAdding(null)}>Cancel</Button>
+            </Space>
+          </Space>
+        </div>
+      )}
     </Card>
   );
 }

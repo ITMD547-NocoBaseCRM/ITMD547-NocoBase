@@ -95,6 +95,55 @@ const stripe = {
   listPayouts: vi.fn(async () => Object.values(stripe.payouts)),
   retrievePayout: vi.fn(async (id: string) => stripe.payouts[id]),
   payoutLines: vi.fn(async (id: string) => stripe.lines[id] || []),
+  // card readers (a tiny simulation of Stripe Terminal)
+  term: { locations: [] as any[], readers: {} as Record<string, any>, intents: {} as Record<string, any>, n: 0, offline: false },
+  listLocations: vi.fn(async () => stripe.term.locations),
+  createLocation: vi.fn(async (a: any) => {
+    const l = { id: `tml_${++stripe.term.n}`, displayName: a.displayName, address: {} };
+    stripe.term.locations.push(l);
+    return l;
+  }),
+  listReaders: vi.fn(async () => Object.values(stripe.term.readers)),
+  registerReader: vi.fn(async (i: any) => {
+    const r = { id: `tmr_${++stripe.term.n}`, label: i.label, deviceType: 'simulated_wisepos_e', status: 'online', locationId: i.locationId, serialNumber: 'SIMULATOR', simulated: true, action: null };
+    stripe.term.readers[r.id] = r;
+    return r;
+  }),
+  retrieveReader: vi.fn(async (id: string) => stripe.term.readers[id]),
+  createCardPresentIntent: vi.fn(async (i: any) => {
+    const pi = { id: `pi_r${++stripe.term.n}`, status: 'requires_payment_method', amount: i.amountCents, amountReceived: 0, currency: i.currency, livemode: false, metadata: i.metadata, lastError: null };
+    stripe.term.intents[pi.id] = pi;
+    return { ...pi };
+  }),
+  retrieveIntent: vi.fn(async (id: string) => ({ ...stripe.term.intents[id] })),
+  cancelIntent: vi.fn(async (id: string) => {
+    const pi = stripe.term.intents[id];
+    if (pi.status !== 'succeeded') pi.status = 'canceled';
+    return { ...pi };
+  }),
+  processOnReader: vi.fn(async (readerId: string, piId: string) => {
+    if (stripe.term.offline) throw new Error('reader offline');
+    const r = stripe.term.readers[readerId];
+    r.action = { type: 'process_payment_intent', status: 'in_progress', failureMessage: null, paymentIntentId: piId };
+    return r;
+  }),
+  cancelReaderAction: vi.fn(async (readerId: string) => {
+    const r = stripe.term.readers[readerId];
+    r.action = null;
+    return r;
+  }),
+  simulateCardTap: vi.fn(async (readerId: string, decline: boolean) => {
+    const r = stripe.term.readers[readerId];
+    const pi = stripe.term.intents[r.action.paymentIntentId];
+    if (decline) {
+      r.action = { ...r.action, status: 'failed', failureMessage: 'Your card was declined.' };
+      pi.lastError = 'Your card was declined.';
+    } else {
+      r.action = { ...r.action, status: 'succeeded' };
+      Object.assign(pi, { status: 'succeeded', amountReceived: pi.amount });
+    }
+    return r;
+  }),
 };
 
 function makeService() {
@@ -461,6 +510,74 @@ describe('payout reconciliation', () => {
     expect(notify).toHaveBeenCalledWith('payout:po_1:failed', 'Stripe payout failed', expect.stringMatching(/account_closed/));
     await expect(svc.listPayouts(deskCtx('staff'), { from: '2026-12-01T06:00:00Z', to: '2027-01-01T06:00:00Z' })).rejects.toMatchObject({ status: 403 });
     await expect(svc.listPayouts(deskCtx('receptionist'), { from: '2026-12-01T06:00:00Z', to: '2027-01-01T06:00:00Z' })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('card readers (Stripe Terminal)', () => {
+  const seed = async (svc: any) => {
+    stripe.term = { locations: [], readers: {}, intents: {}, n: 0, offline: false };
+    tables.paymentAttempts = [];
+    return svc.readers.addReader({ roles: ['admin'] }, { simulated: true, address: { displayName: 'Beauty Within', line1: '1 Main St', city: 'Chicago', state: 'IL', postalCode: '60616' } });
+  };
+  const key = (n: number) => `readerkey00000000${n}`;
+
+  it('set up: Admin and Manager only; a simulated reader needs a location address the first time', async () => {
+    const { svc } = makeService();
+    stripe.term = { locations: [], readers: {}, intents: {}, n: 0, offline: false };
+    await expect(svc.cardReader(deskCtx('receptionist'), 'addReader', { simulated: true })).rejects.toMatchObject({ status: 403 });
+    await expect(svc.cardReader(deskCtx('admin'), 'addReader', { simulated: true })).rejects.toMatchObject({ code: 'address' });
+    const r = await svc.cardReader(deskCtx('manager'), 'addReader', { simulated: true, address: { displayName: 'Beauty Within', line1: '1 Main St', city: 'Chicago', state: 'IL', postalCode: '60616' } });
+    expect(r).toMatchObject({ simulated: true, label: 'Simulated reader' });
+    expect(stripe.term.locations).toHaveLength(1);
+    const list = await svc.cardReader(deskCtx('receptionist'), 'list', {});
+    expect(list).toMatchObject({ testMode: true, readers: [expect.objectContaining({ id: r.id, status: 'online', busy: false })] });
+    await expect(svc.cardReader(deskCtx('staff'), 'list', {})).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('the desk charges the balance on the reader; an approved card is recorded once as a card payment', async () => {
+    const { svc } = makeService();
+    const reader = await seed(svc);
+    await expect(svc.cardReader(deskCtx('staff'), 'charge', { appointmentId: 1, readerId: reader.id, idempotencyKey: key(1) })).rejects.toMatchObject({ status: 403 });
+    await expect(svc.cardReader(deskCtx('receptionist'), 'charge', { appointmentId: 1, readerId: reader.id, amount: '120.01', idempotencyKey: key(1) })).rejects.toMatchObject({ code: 'amount' });
+    const c = await svc.cardReader(deskCtx('receptionist'), 'charge', { appointmentId: 1, readerId: reader.id, idempotencyKey: key(1) });
+    expect(c).toMatchObject({ amountCents: 12000, duplicate: false });
+    expect(await svc.cardReader(deskCtx('receptionist'), 'charge', { appointmentId: 1, readerId: reader.id, idempotencyKey: key(1) })).toMatchObject({ attemptId: c.attemptId, duplicate: true });
+    await expect(svc.cardReader(deskCtx('receptionist'), 'charge', { appointmentId: 1, readerId: reader.id, idempotencyKey: key(2) })).rejects.toMatchObject({ code: 'busy' });
+    expect(await svc.cardReader(deskCtx('receptionist'), 'status', { attemptId: c.attemptId })).toMatchObject({ outcome: 'waiting' });
+    await svc.cardReader(deskCtx('receptionist'), 'simulateTap', { attemptId: c.attemptId });
+    const done = await svc.cardReader(deskCtx('receptionist'), 'status', { attemptId: c.attemptId });
+    expect(done).toMatchObject({ outcome: 'succeeded' });
+    // the webhook arrives too: still one payment
+    const pi = Object.values(stripe.term.intents)[0] as any;
+    await svc.handleWebhook(event('evt_pi1', 'payment_intent.succeeded', { id: pi.id, object: 'payment_intent', metadata: pi.metadata }), 'good');
+    const paid = tables.payments.filter((p: any) => p.providerPaymentIntentId === pi.id);
+    expect(paid).toHaveLength(1);
+    expect(paid[0]).toMatchObject({ amount: 120, status: 'paid', paymentMethod: 'card', paymentProvider: 'stripe', paymentType: 'service', appointmentId: 1 });
+    expect(tables.appointments[0].paymentStatus).toBe('paid');
+    expect(tables.paymentAttempts[0]).toMatchObject({ status: 'succeeded', source: 'card_reader' });
+  });
+
+  it('a declined card records nothing and frees the reader; Cancel stops a waiting payment; an offline reader is reported', async () => {
+    const { svc } = makeService();
+    const reader = await seed(svc);
+    const c = await svc.cardReader(deskCtx('receptionist'), 'charge', { appointmentId: 1, readerId: reader.id, amount: '50', idempotencyKey: key(3) });
+    expect(c.amountCents).toBe(5000);
+    await svc.cardReader(deskCtx('receptionist'), 'simulateTap', { attemptId: c.attemptId, decline: true });
+    expect(await svc.cardReader(deskCtx('receptionist'), 'status', { attemptId: c.attemptId })).toMatchObject({ outcome: 'failed', message: 'Your card was declined.' });
+    expect(tables.payments).toHaveLength(0);
+    const again = await svc.cardReader(deskCtx('receptionist'), 'charge', { appointmentId: 1, readerId: reader.id, amount: '50', idempotencyKey: key(4) });
+    expect(await svc.cardReader(deskCtx('receptionist'), 'cancel', { attemptId: again.attemptId })).toMatchObject({ outcome: 'cancelled' });
+    expect((Object.values(stripe.term.intents) as any[]).map((pi) => pi.status)).toEqual(['canceled', 'canceled']);
+    stripe.term.offline = true;
+    await expect(svc.cardReader(deskCtx('receptionist'), 'charge', { appointmentId: 1, readerId: reader.id, idempotencyKey: key(5) })).rejects.toMatchObject({ code: 'reader', status: 502 });
+    expect(tables.paymentAttempts.map((a: any) => a.status)).toEqual(['failed', 'cancelled', 'failed']);
+    expect(tables.payments).toHaveLength(0);
+  });
+
+  it('counts as card at the desk in the revenue breakdown', async () => {
+    const { methodOf } = await import('../revenue');
+    expect(methodOf({ id: 1, amount: 1, paymentMethod: 'card', paymentProvider: 'stripe' })).toBe('card');
+    expect(methodOf({ id: 1, amount: 1, paymentMethod: 'onlineCard', paymentProvider: 'stripe' })).toBe('online');
   });
 });
 

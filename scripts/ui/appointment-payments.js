@@ -1,9 +1,10 @@
-// BW-PAYMENTS appointment-panel v3 – Payments at the front desk, shown in the Appointment details drawer.
+// BW-PAYMENTS appointment-panel v4 – Payments at the front desk, shown in the Appointment details drawer.
 //
 // Runs in NocoBase's JS block runtime. Everything goes through the @parlour/plugin-crm payment resources:
 //   appointmentPayments:summary / recordManual / createLink – Receptionist, Manager, Admin
 //   paymentAdmin:refund                                      – Manager, Admin
 //   packageCredits:use / giveBack                            – Receptionist, Manager, Admin (package credits)
+//   cardReaders:list / charge / status / cancel / simulateTap – Receptionist, Manager, Admin (Stripe card reader)
 // The server checks the role on every call and computes every amount: the panel never decides what is owed, and
 // it never shows card numbers (only the brand and last four digits Stripe reports). For roles the server refuses
 // (Staff) the summary request fails with 401/403 and the panel renders nothing.
@@ -286,6 +287,149 @@ function CreditsSection({ d, busy, onUse, onGiveBack }) {
   );
 }
 
+// Charge on a Stripe card reader: choose the reader and amount, the reader asks for the card, the dialog follows it
+// until the card is approved (recorded by the server), declined or cancelled. In test mode a simulated reader is
+// "tapped" with the buttons shown here.
+function ReaderDialog({ appointmentId, owed, onClose, onDone }) {
+  const [readers, setReaders] = useState(null);
+  const [testMode, setTestMode] = useState(false);
+  const [readerId, setReaderId] = useState(undefined);
+  const [amount, setAmount] = useState(toInput(owed));
+  const [key, setKey] = useState(newKey);
+  const [run, setRun] = useState(null); // { attemptId, amountCents, outcome, message }
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    ctx.api
+      .request({ url: 'cardReaders:list', method: 'post', data: {}, skipNotify: true })
+      .then((res) => {
+        const d = res?.data?.data || {};
+        const list = d.readers || [];
+        setReaders(list);
+        setTestMode(!!d.testMode);
+        const first = list.find((r) => r.status === 'online' && !r.busy) || list[0];
+        if (first) setReaderId(first.id);
+      })
+      .catch((e) => {
+        setReaders([]);
+        setError(errText(e));
+      });
+  }, []);
+  // Follow the reader while it waits for the card.
+  useEffect(() => {
+    if (!run || run.outcome !== 'waiting') return undefined;
+    let stop = false;
+    const tick = async () => {
+      try {
+        const res = await ctx.api.request({ url: 'cardReaders:status', method: 'post', data: { attemptId: run.attemptId }, skipNotify: true });
+        const s = res?.data?.data || {};
+        if (stop) return;
+        if (s.outcome !== 'waiting') setRun((r) => ({ ...r, outcome: s.outcome, message: s.message || null }));
+        if (s.outcome === 'succeeded') {
+          message.success(`${money(run.amountCents)} paid on the card reader.`);
+          onDone();
+        }
+      } catch (e) {
+        if (!stop) setError(errText(e));
+      }
+    };
+    const t = setInterval(tick, 2000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [run && run.attemptId, run && run.outcome]);
+
+  const start = async () => {
+    setBusy('start');
+    setError('');
+    try {
+      const res = await ctx.api.request({ url: 'cardReaders:charge', method: 'post', data: { appointmentId, readerId, amount, idempotencyKey: key }, skipNotify: true });
+      const d = res?.data?.data || {};
+      setRun({ attemptId: d.attemptId, amountCents: d.amountCents ?? Math.round(Number(amount) * 100), outcome: 'waiting', message: null });
+    } catch (e) {
+      setError(errText(e));
+      setKey(newKey()); // nothing was charged; a new try gets a new key
+    } finally {
+      setBusy('');
+    }
+  };
+  const act = async (url, data, name) => {
+    setBusy(name);
+    try {
+      const res = await ctx.api.request({ url, method: 'post', data: { attemptId: run.attemptId, ...data }, skipNotify: true });
+      const s = res?.data?.data || {};
+      if (s.outcome && s.outcome !== 'waiting') setRun((r) => ({ ...r, outcome: s.outcome, message: s.message || null }));
+      if (s.outcome === 'succeeded') onDone();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+  const again = () => {
+    setRun(null);
+    setKey(newKey());
+    setError('');
+  };
+  const reader = readers && readers.find((r) => r.id === readerId);
+  const waiting = run && run.outcome === 'waiting';
+  const footer = !run
+    ? [h(Button, { key: 'x', onClick: onClose }, 'Close'), h(Button, { key: 'go', type: 'primary', loading: busy === 'start', disabled: !readerId || !amount.trim(), onClick: start }, 'Send to reader')]
+    : waiting
+      ? [h(Button, { key: 'cancel', danger: true, loading: busy === 'cancel', onClick: () => act('cardReaders:cancel', {}, 'cancel') }, 'Cancel payment')]
+      : run.outcome === 'succeeded'
+        ? [h(Button, { key: 'done', type: 'primary', onClick: onClose }, 'Done')]
+        : [h(Button, { key: 'x', onClick: onClose }, 'Close'), h(Button, { key: 'again', type: 'primary', onClick: again }, 'Try again')];
+  return h(
+    Modal,
+    { open: true, title: 'Charge on card reader', onCancel: waiting ? undefined : onClose, closable: !waiting, maskClosable: false, footer, destroyOnClose: true },
+    error ? h(Alert, { type: 'error', showIcon: true, message: error, style: { marginBottom: 12 } }) : null,
+    !run
+      ? readers === null
+        ? h(Spin, { size: 'small' })
+        : readers.length === 0
+          ? h(Alert, { type: 'info', showIcon: true, message: 'No card reader is set up yet. Admin or Manager adds one in Settings → Payment Settings → Card readers.' })
+          : h(
+              'div',
+              null,
+              h('div', { style: { marginBottom: 4 } }, 'Reader'),
+              h(
+                Radio.Group,
+                { value: readerId, onChange: (e) => setReaderId(e.target.value), 'aria-label': 'Card reader' },
+                h(
+                  Space,
+                  { direction: 'vertical' },
+                  ...readers.map((r) => h(Radio, { key: r.id, value: r.id, disabled: r.status !== 'online' || r.busy }, `${r.label}${r.simulated ? ' (simulated)' : ''}${r.status !== 'online' ? ' · offline' : r.busy ? ' · busy' : ''}`)),
+                ),
+              ),
+              h('div', { style: { margin: '12px 0 4px' } }, 'Amount'),
+              h(Input, { prefix: '$', inputMode: 'decimal', value: amount, onChange: (e) => setAmount(e.target.value), 'aria-label': 'Amount to charge', style: { maxWidth: 180 } }),
+              h(Typography.Text, { type: 'secondary', style: { display: 'block', fontSize: 12, marginTop: 4 } }, `Outstanding: ${money(owed)}`),
+            )
+      : waiting
+        ? h(
+            'div',
+            { role: 'status' },
+            h(Space, null, h(Spin, { size: 'small' }), h(Typography.Text, null, `Waiting for the card on ${reader ? reader.label : 'the reader'}: ${money(run.amountCents)}`)),
+            h(Typography.Paragraph, { type: 'secondary', style: { marginTop: 8 } }, 'Ask the customer to tap, insert or swipe their card. This updates by itself.'),
+            testMode && reader && reader.simulated
+              ? h(
+                  Space,
+                  { wrap: true },
+                  h(Button, { loading: busy === 'tap', onClick: () => act('cardReaders:simulateTap', {}, 'tap') }, 'Simulate approved card'),
+                  h(Button, { loading: busy === 'decline', onClick: () => act('cardReaders:simulateTap', { decline: true }, 'decline') }, 'Simulate declined card'),
+                )
+              : null,
+          )
+        : run.outcome === 'succeeded'
+          ? h(Alert, { type: 'success', showIcon: true, message: `${money(run.amountCents)} paid on the card reader.` })
+          : run.outcome === 'cancelled'
+            ? h(Alert, { type: 'info', showIcon: true, message: 'Payment cancelled. Nothing was charged.' })
+            : h(Alert, { type: 'warning', showIcon: true, message: run.message || 'The card was not accepted.', description: 'Nothing was charged.' }),
+  );
+}
+
 function Panel({ appointmentId }) {
   const [state, setState] = useState({ loading: true, data: null, error: null, hidden: false });
   const [dialog, setDialog] = useState(null); // 'cash' | { refund: payment }
@@ -378,6 +522,9 @@ function Panel({ appointmentId }) {
   const buttons = [];
   if (!cancelled && d.actions.cash && (!d.totalKnown || owed > 0)) {
     buttons.push(h(Button, { key: 'cash', type: 'primary', onClick: () => setDialog('cash') }, 'Record payment'));
+  }
+  if (!cancelled && d.actions.cash && d.totalKnown && owed >= 50) {
+    buttons.push(h(Button, { key: 'reader', onClick: () => setDialog('reader') }, 'Charge on card reader'));
   }
   if (!cancelled && d.actions.link && d.totalKnown && owed > 0) {
     buttons.push(
@@ -476,6 +623,7 @@ function Panel({ appointmentId }) {
         : null,
     ),
     h(CashDialog, { open: dialog === 'cash', summary: d, onClose: () => setDialog(null), onDone: () => { setDialog(null); load(); } }),
+    dialog === 'reader' ? h(ReaderDialog, { appointmentId: d.appointmentId || appointmentId, owed, onClose: () => { setDialog(null); load(); }, onDone: () => load() }) : null,
     h(RefundDialog, { payment: dialog && dialog.refund ? dialog.refund : null, refundable: dialog && dialog.refund ? dialog.refundable : 0, onClose: () => setDialog(null), onDone: () => { setDialog(null); load(); } }),
     h(LinkDialog, { link, onClose: () => setLink(null) }),
   );

@@ -131,6 +131,14 @@ export function registerPayments(app: Application, service: () => PaymentService
   });
   app.acl.allow('packageCredits', ['summary', 'sell', 'use', 'giveBack', 'setup', 'updateSetup'], 'loggedIn');
 
+  // Stripe Terminal card readers (roles are checked in payments/terminal.ts).
+  const READER_ACTIONS = ['setup', 'addReader', 'list', 'charge', 'status', 'cancel', 'simulateTap'];
+  app.resourceManager.define({
+    name: 'cardReaders',
+    actions: Object.fromEntries(READER_ACTIONS.map((a) => [a, run((ctx) => s().cardReader(ctx, a, values(ctx)))])),
+  });
+  app.acl.allow('cardReaders', READER_ACTIONS, 'loggedIn');
+
   // Internal payment tables: never through the generic collection API (attempts hold checkout links, events and
   // audit rows are internal). Admin / Manager see their content through the actions above.
   app.acl.use(
