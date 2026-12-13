@@ -9,7 +9,7 @@ import type { Application } from '@nocobase/server';
  * - Partial unique indexes stop the same Stripe payment or refund from being recorded twice.
  */
 
-export const PAYMENT_TABLES = ['paymentSettings', 'paymentAttempts', 'paymentRefunds', 'paymentWebhookEvents', 'paymentAuditEvents', 'packagePurchases', 'packageCreditUses', 'paymentDisputes'];
+export const PAYMENT_TABLES = ['paymentSettings', 'paymentAttempts', 'paymentRefunds', 'paymentWebhookEvents', 'paymentAuditEvents', 'packagePurchases', 'packageCreditUses', 'paymentDisputes', 'paymentPayouts', 'paymentPayoutLines'];
 
 const str = (name: string, title: string) => ({ name, type: 'string', interface: 'input', uiSchema: { type: 'string', title, 'x-component': 'Input' } });
 const PAYMENT_FIELDS: any[] = [

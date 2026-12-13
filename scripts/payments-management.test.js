@@ -26,7 +26,7 @@ const ROWS = [
 ];
 const REPORT = { totals: { receivedCents: 20400, refundedCents: 1000, netCents: 19400, feesCents: 433, payments: 2, refunds: 1, rows: 3 }, items: ROWS, page: 1, pages: 1, total: 3, pageSize: 25, attention: [{ kind: 'refund_failed', id: '71', paymentId: '62', appointmentId: '2', amountCents: 500, at: '2026-12-10T10:00:00Z', text: 'Refund failed: card_declined' }], currency: 'usd', canRefund: true };
 
-async function mount({ report = REPORT, status, onAction, disputes } = {}) {
+async function mount({ report = REPORT, status, onAction, disputes, payouts } = {}) {
   const requests = [];
   let element;
   const ctx = {
@@ -37,6 +37,7 @@ async function mount({ report = REPORT, status, onAction, disputes } = {}) {
         if (status) throw Object.assign(new Error('denied'), { response: { status } });
         if (config.url === 'paymentAdmin:report') return { data: { data: report } };
         if (config.url === 'paymentAdmin:disputes' && disputes) return { data: { data: disputes } };
+        if (config.url === 'paymentAdmin:payouts' && payouts) return { data: { data: payouts } };
         const out = onAction ? onAction(config) : {};
         return { data: { data: out } };
       },
@@ -53,7 +54,7 @@ async function mount({ report = REPORT, status, onAction, disputes } = {}) {
 
 test('loads this month from the report and shows the server totals and attention items', async () => {
   const { requests } = await mount();
-  const q = requests[0];
+  const q = requests.find((r) => r.url === 'paymentAdmin:report');
   assert.equal(q.url, 'paymentAdmin:report');
   const from = new Date(q.data.from);
   const to = new Date(q.data.to);
@@ -306,6 +307,47 @@ test('a disputed payment shows the dispute instead of a Refund button', async ()
   const row = screen.getByText('Disputed Customer').closest('tr');
   assert.ok(within(row).getByText('Disputed: Needs response'));
   assert.equal(within(row).queryByRole('button', { name: 'Refund' }), null);
+});
+
+test('payouts in the range: total, what needs a look, lines with their match, and Sync with Stripe', async () => {
+  const payouts = {
+    items: [
+      {
+        id: '1', payoutId: 'po_1', amountCents: 14492, status: 'paid', arrivalDate: '2026-12-11T00:00:00Z', automatic: true, itemized: true, balanced: true, unmatchedCount: 1,
+        paymentsCents: 18900, refundsCents: -1000, disputesCents: -1100, feesCents: 2308, otherCents: 0, stripeUrl: 'https://dashboard.stripe.com/test/payouts/po_1',
+        lines: [
+          { id: 'l1', kind: 'payment', amountCents: 13900, feeCents: 433, netCents: 13467, occurredAt: '2026-12-09T15:00:00Z', customerName: 'Pay Test', matched: true },
+          { id: 'l2', kind: 'payment', amountCents: 5000, feeCents: 175, netCents: 4825, occurredAt: '2026-12-09T16:00:00Z', customerName: null, description: 'ch_unknown', matched: false },
+        ],
+      },
+      { id: '2', payoutId: 'po_2', amountCents: 5000, status: 'in_transit', arrivalDate: '2026-12-14T00:00:00Z', automatic: false, itemized: false, balanced: null, unmatchedCount: 0, lines: [], stripeUrl: 'https://dashboard.stripe.com/test/payouts/po_2' },
+    ],
+  };
+  const { requests } = await mount({ payouts, onAction: (c) => (c.url === 'paymentAdmin:syncPayouts' ? { synced: 2 } : {}) });
+  const call = requests.find((r) => r.url === 'paymentAdmin:payouts');
+  assert.ok(call.data.from && call.data.to, 'asks for the same date range as the list');
+  const region = screen.getByRole('region', { name: 'Stripe payouts' });
+  assert.ok(within(region).getByText('$194.92 in this range · 1 needs a look'));
+  fireEvent.click(within(region).getByRole('button', { name: 'Show payouts to the bank (2)' }));
+  await settle();
+  assert.ok(within(region).getByText('1 not in the CRM'));
+  assert.ok(within(region).getByText('Manual payout (not itemized)'));
+  assert.ok(within(region).getByText('On the way'));
+  fireEvent.click(within(region).getAllByRole('button', { name: /expand row/i })[0]);
+  await settle();
+  assert.ok(within(region).getByText('Matched'));
+  assert.ok(within(region).getByText('Not found'));
+  assert.ok(within(region).getByText('ch_unknown'));
+  fireEvent.click(within(region).getByRole('button', { name: 'Sync with Stripe' }));
+  await settle(80);
+  assert.equal(requests.filter((r) => r.url === 'paymentAdmin:syncPayouts').length, 1);
+  assert.equal(requests.filter((r) => r.url === 'paymentAdmin:payouts').length, 2, 'reloads after the sync');
+});
+
+test('payouts are hidden from roles the server refuses', async () => {
+  const { requests } = await mount({ onAction: (c) => { if (c.url === 'paymentAdmin:payouts') throw Object.assign(new Error('no'), { response: { status: 403 } }); return {}; } });
+  assert.ok(requests.some((r) => r.url === 'paymentAdmin:payouts'));
+  assert.equal(screen.queryByRole('region', { name: 'Stripe payouts' }), null);
 });
 
 test('no disputes: nothing extra on the page', async () => {

@@ -43,6 +43,34 @@ export type ProviderInvoice = {
 export type ProviderPaymentDetails = { chargeId: string | null; receiptUrl: string | null; feeCents: number | null; cardBrand: string | null; cardLast4: string | null };
 export type ProviderRefund = { id: string; status: string | null; amount: number; paymentIntentId: string | null; failureReason: string | null };
 
+/** A Stripe payout to the bank (amounts in cents; dates in seconds since 1970). */
+export interface ProviderPayout {
+  id: string;
+  amount: number;
+  currency: string;
+  status: string; // pending | in_transit | paid | failed | canceled
+  arrivalDate: number | null;
+  created: number;
+  automatic: boolean;
+  method: string | null;
+  failureMessage: string | null;
+  livemode: boolean;
+}
+/** One line of a payout (a Stripe balance transaction). */
+export interface ProviderBalanceLine {
+  id: string;
+  type: string; // charge | payment | refund | payment_refund | adjustment | stripe_fee | payout | ...
+  reportingCategory: string | null;
+  amount: number;
+  fee: number;
+  net: number;
+  currency: string;
+  sourceId: string | null; // ch_… / py_… / re_… / pyr_… / du_… / dp_…
+  chargeId: string | null; // the charge a refund or dispute belongs to, when Stripe gives it
+  created: number;
+  description: string | null;
+}
+
 export interface PaymentProvider {
   readonly name: 'stripe';
   createCheckoutSession(req: CheckoutRequest): Promise<ProviderCheckout>;
@@ -58,6 +86,10 @@ export interface PaymentProvider {
   retrieveSubscription(id: string): Promise<ProviderSubscription>;
   setCancelAtPeriodEnd(id: string, cancel: boolean): Promise<ProviderSubscription>;
   retrieveInvoice(id: string): Promise<ProviderInvoice>;
+  // Payout reconciliation
+  listPayouts(input: { createdGte: number; limit: number }): Promise<ProviderPayout[]>;
+  retrievePayout(id: string): Promise<ProviderPayout>;
+  payoutLines(payoutId: string, max: number): Promise<ProviderBalanceLine[]>;
 }
 
 let sdk: any | undefined;
@@ -222,6 +254,35 @@ export class StripeProvider implements PaymentProvider {
     return mapRefund(await this.client.refunds.retrieve(id));
   }
 
+  async listPayouts(input: { createdGte: number; limit: number }): Promise<ProviderPayout[]> {
+    const out: ProviderPayout[] = [];
+    for await (const p of this.client.payouts.list({ created: { gte: input.createdGte }, limit: 100 })) {
+      out.push(mapPayout(p));
+      if (out.length >= input.limit) break;
+    }
+    return out;
+  }
+
+  async retrievePayout(id: string): Promise<ProviderPayout> {
+    return mapPayout(await this.client.payouts.retrieve(id));
+  }
+
+  /** What an automatic payout contains (Stripe itemizes automatic payouts only). */
+  async payoutLines(payoutId: string, max: number): Promise<ProviderBalanceLine[]> {
+    const out: ProviderBalanceLine[] = [];
+    for await (const t of this.client.balanceTransactions.list({ payout: payoutId, limit: 100, expand: ['data.source'] })) {
+      const src = t.source && typeof t.source === 'object' ? t.source : null;
+      const sourceId = typeof t.source === 'string' ? t.source : src?.id ?? null;
+      const chargeOf = (v: any) => (typeof v === 'string' ? v : v?.id ?? null);
+      out.push({
+        id: t.id, type: t.type, reportingCategory: t.reporting_category ?? null, amount: t.amount, fee: t.fee, net: t.net, currency: t.currency,
+        sourceId, chargeId: src?.object === 'charge' ? src.id : chargeOf(src?.charge), created: t.created, description: t.description ?? null,
+      });
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
   verifyWebhook(rawBody: Buffer, signature: string) {
     if (!this.config.webhookSecret) throw new Error('Webhook secret not configured');
     return this.client.webhooks.constructEvent(rawBody, signature, this.config.webhookSecret);
@@ -232,5 +293,12 @@ function mapRefund(r: any): ProviderRefund {
   return {
     id: r.id, status: r.status ?? null, amount: r.amount,
     paymentIntentId: typeof r.payment_intent === 'string' ? r.payment_intent : r.payment_intent?.id ?? null, failureReason: r.failure_reason ?? null,
+  };
+}
+
+function mapPayout(p: any): ProviderPayout {
+  return {
+    id: p.id, amount: p.amount, currency: p.currency, status: p.status, arrivalDate: p.arrival_date ?? null, created: p.created,
+    automatic: p.automatic !== false, method: p.method ?? null, failureMessage: p.failure_message ?? null, livemode: !!p.livemode,
   };
 }

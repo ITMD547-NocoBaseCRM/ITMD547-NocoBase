@@ -89,6 +89,12 @@ const stripe = {
   retrieveSubscription: vi.fn(async (id: string) => stripe.subs[id]),
   setCancelAtPeriodEnd: vi.fn(async (id: string, cancel: boolean) => ({ ...(stripe.subs[id] = { ...stripe.subs[id], cancelAtPeriodEnd: cancel }) })),
   retrieveInvoice: vi.fn(async (id: string) => stripe.invoices[id]),
+  // payouts
+  payouts: {} as Record<string, any>,
+  lines: {} as Record<string, any[]>,
+  listPayouts: vi.fn(async () => Object.values(stripe.payouts)),
+  retrievePayout: vi.fn(async (id: string) => stripe.payouts[id]),
+  payoutLines: vi.fn(async (id: string) => stripe.lines[id] || []),
 };
 
 function makeService() {
@@ -387,6 +393,74 @@ describe('card disputes', () => {
     expect(list.items[0]).toMatchObject({ open: true, needsResponse: true, daysLeft: 3, customerName: 'Pay Test', reasonLabel: 'Fraudulent', stripeUrl: 'https://dashboard.stripe.com/test/disputes/dp_open' });
     expect(list.items[1]).toMatchObject({ open: false, statusLabel: 'Won', disputePaymentId: null });
     expect(list).toMatchObject({ open: 1, needsResponse: 1 });
+  });
+});
+
+describe('payout reconciliation', () => {
+  const line = (id: string, type: string, amount: number, fee: number, sourceId: string | null, extra: any = {}) => ({ id, type, reportingCategory: null, amount, fee, net: amount - fee, currency: 'usd', sourceId, chargeId: null, created: 1797000000, description: null, ...extra });
+  const seed = () => {
+    tables.customers = [{ id: 7, firstName: 'Pay', lastName: 'Test' }];
+    tables.payments.push(
+      { id: 90, customerId: 7, amount: 139, status: 'paid', paymentType: 'service', paymentProvider: 'stripe', providerChargeId: 'ch_a' },
+      { id: 91, customerId: 7, amount: -10, status: 'refunded', paymentType: 'refund', paymentProvider: 'stripe', providerRefundId: 're_a', refundOfPaymentId: 90 },
+    );
+    tables.paymentDisputes = [{ id: 5, providerDisputeId: 'du_a', status: 'needs_response', paymentId: 90 }];
+    stripe.payouts = { po_1: { id: 'po_1', amount: 2785, currency: 'usd', status: 'paid', arrivalDate: 1797100000, created: 1797000000, automatic: true, method: 'standard', failureMessage: null, livemode: false } };
+    stripe.lines = {
+      po_1: [
+        line('txn_1', 'charge', 13900, 433, 'ch_a'),
+        line('txn_2', 'refund', -1000, 0, 're_a'),
+        line('txn_3', 'adjustment', -1100, 1500, 'du_a'),
+        line('txn_4', 'charge', 5000, 175, 'ch_unknown'),
+        line('txn_5', 'stripe_fee', -200, 0, null),
+        line('txn_6', 'payout', -2785, 0, 'po_1'),
+      ],
+    };
+    // net: 13467 - 1000 - 2600 + 4825 - 200 = 14492 ... the payout amount is set to match below
+    stripe.payouts.po_1.amount = 13467 - 1000 - 2600 + 4825 - 200;
+  };
+
+  it('stores a paid payout from its event, matches each line and flags money the CRM does not know about', async () => {
+    const { svc } = makeService();
+    seed();
+    await svc.handleWebhook(event('evt_p1', 'payout.paid', { id: 'po_1', object: 'payout' }), 'good');
+    expect(tables.paymentPayouts).toHaveLength(1);
+    expect(tables.paymentPayouts[0]).toMatchObject({
+      providerPayoutId: 'po_1', status: 'paid', itemized: true, lineCount: 5,
+      paymentsCents: 18900, refundsCents: -1000, disputesCents: -1100, feesCents: 433 + 1500 + 175 + 200, otherCents: 0,
+      linesNetCents: 13467 - 1000 - 2600 + 4825 - 200, unmatchedCount: 1,
+    });
+    const r = await svc.listPayouts(deskCtx('manager'), { from: '2026-12-01T06:00:00Z', to: '2027-01-01T06:00:00Z' });
+    const p = r.items[0];
+    expect(p).toMatchObject({ payoutId: 'po_1', balanced: true, unmatchedCount: 1, stripeUrl: 'https://dashboard.stripe.com/test/payouts/po_1' });
+    expect(p.lines.map((l: any) => [l.kind, l.matched, l.customerName])).toEqual([
+      ['payment', true, 'Pay Test'], ['refund', true, 'Pay Test'], ['dispute', true, null], ['payment', false, null], ['fee', null, null],
+    ]);
+    expect(tables.payments).toHaveLength(2); // reading payouts never writes payments
+  });
+
+  it('a payment recorded later is matched on the next sync; repeated events add no lines', async () => {
+    const { svc } = makeService();
+    seed();
+    await svc.handleWebhook(event('evt_p1', 'payout.paid', { id: 'po_1' }), 'good');
+    await svc.handleWebhook(event('evt_p2', 'payout.updated', { id: 'po_1' }), 'good');
+    expect(tables.paymentPayoutLines).toHaveLength(6);
+    tables.payments.push({ id: 92, customerId: 7, amount: 50, status: 'paid', paymentType: 'service', paymentProvider: 'stripe', providerChargeId: 'ch_unknown' });
+    await expect(svc.syncPayouts(deskCtx('receptionist'))).rejects.toMatchObject({ status: 403 });
+    expect(await svc.syncPayouts(deskCtx('admin'))).toEqual({ synced: 1 });
+    expect(tables.paymentPayouts[0].unmatchedCount).toBe(0);
+    expect(tables.paymentPayoutLines).toHaveLength(6);
+  });
+
+  it('a failed payout tells Admin and Manager; staff and receptionists cannot see payouts', async () => {
+    const { svc } = makeService();
+    seed();
+    const notify = vi.spyOn(svc, 'notifyFinance').mockResolvedValue(undefined as any);
+    stripe.payouts.po_1 = { ...stripe.payouts.po_1, status: 'failed', failureMessage: 'account_closed' };
+    await svc.handleWebhook(event('evt_p3', 'payout.failed', { id: 'po_1' }), 'good');
+    expect(notify).toHaveBeenCalledWith('payout:po_1:failed', 'Stripe payout failed', expect.stringMatching(/account_closed/));
+    await expect(svc.listPayouts(deskCtx('staff'), { from: '2026-12-01T06:00:00Z', to: '2027-01-01T06:00:00Z' })).rejects.toMatchObject({ status: 403 });
+    await expect(svc.listPayouts(deskCtx('receptionist'), { from: '2026-12-01T06:00:00Z', to: '2027-01-01T06:00:00Z' })).rejects.toMatchObject({ status: 403 });
   });
 });
 

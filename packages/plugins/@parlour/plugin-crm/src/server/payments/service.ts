@@ -9,6 +9,7 @@ import { PaymentProvider, ProviderCheckoutState, StripeProvider, loadStripeSdk }
 import { MEMBERSHIP_PURPOSE, MembershipBilling } from './memberships';
 import { PACKAGE_PURPOSE, PackageCredits } from './packages';
 import { DISPUTE_OPEN, PaymentDisputes, STATUS_LABELS as DISPUTE_LABELS } from './disputes';
+import { PaymentPayouts } from './payouts';
 import { RangeError_, addDays as addDaysYmd, breakdown, resolveRange, startOfDay, validTimeZone, ymdIn } from './revenue';
 import { ReportQueryError, filterRows, pageOf, parseReportQuery, toReportRow, totalsOf } from './report';
 import { canMoveAttempt, checkoutOutcome, refundOutcome, summarize } from './status';
@@ -48,6 +49,7 @@ export class PaymentService {
   private membershipBilling?: MembershipBilling;
   private packageCredits?: PackageCredits;
   private paymentDisputes?: PaymentDisputes;
+  private paymentPayouts?: PaymentPayouts;
 
   constructor(private readonly app: Application) {}
 
@@ -77,6 +79,40 @@ export class PaymentService {
       this.paymentDisputes = new PaymentDisputes(this.app, this as any, { finance: FINANCE_ROLES }, (code, message, status) => new PaymentError(code, message, status));
     }
     return this.paymentDisputes;
+  }
+
+  get payouts(): PaymentPayouts {
+    if (!this.paymentPayouts) {
+      this.paymentPayouts = new PaymentPayouts(this.app, this as any, { finance: FINANCE_ROLES }, (code, message, status) => new PaymentError(code, message, status));
+    }
+    return this.paymentPayouts;
+  }
+
+  /** Payments → Payouts (Admin and Manager): payouts arriving in the range, with their reconciliation. */
+  async listPayouts(ctx: any, input: any) {
+    const actor = this.actor(ctx);
+    this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can see payouts.');
+    let q;
+    try {
+      q = parseReportQuery({ from: input?.from, to: input?.to });
+    } catch (error: any) {
+      if (error instanceof ReportQueryError) throw new PaymentError('query', error.message, 422);
+      throw error;
+    }
+    return this.payouts.list(actor, q);
+  }
+
+  /** "Sync with Stripe" on the payouts list: reads the last 90 days of payouts again. */
+  async syncPayouts(ctx: any) {
+    const actor = this.actor(ctx);
+    this.requireRole(actor, FINANCE_ROLES, 'Only Admin and Manager can sync payouts.');
+    try {
+      return await this.payouts.syncRecent(actor);
+    } catch (error: any) {
+      if (error instanceof PaymentError) throw error;
+      this.app.logger.warn('payments: payout sync failed', { error: error?.message });
+      throw new PaymentError('provider', 'Stripe could not be reached. Please try again.', 502);
+    }
   }
 
   /** Payments → Disputes (Admin and Manager). */
@@ -541,6 +577,14 @@ export class PaymentService {
       case 'charge.refunded': {
         const open = (await this.repo('paymentRefunds').find({ filter: { status: 'pending', provider: 'stripe', providerRefundId: { $ne: null } } })).map(plain);
         for (const r of open) await this.syncRefund(r.providerRefundId);
+        return true;
+      }
+      case 'payout.created':
+      case 'payout.updated':
+      case 'payout.paid':
+      case 'payout.failed':
+      case 'payout.canceled': {
+        await this.payouts.onEvent(event.type, obj);
         return true;
       }
       case 'charge.dispute.created':

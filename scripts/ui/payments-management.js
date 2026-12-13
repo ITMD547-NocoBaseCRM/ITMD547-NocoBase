@@ -1,4 +1,4 @@
-// BW-PAYMENTS management-page v6 – "Payments overview" on the Payments page (Admin and Manager).
+// BW-PAYMENTS management-page v7 – "Payments overview" on the Payments page (Admin and Manager).
 //
 // Runs in NocoBase's JS block runtime. All data comes from paymentAdmin:report (Admin / Manager only, checked on the
 // server), which computes every amount; refunds go through paymentAdmin:refund. Cards are shown only as brand and
@@ -6,10 +6,11 @@
 // pending and failed rows are listed but never counted as money. "Add payment" records money received outside
 // Stripe through paymentAdmin:recordPayment (confirmed, once per submission, audited); payments are never edited.
 // Disputes (paymentAdmin:disputes) are listed above the table; responding happens in the Stripe Dashboard.
+// Payouts (paymentAdmin:payouts / syncPayouts): Stripe payouts arriving in the date range, matched to the CRM.
 
 const { React } = ctx.libs;
-const { Alert, Button, Checkbox, Dropdown, Empty, Input, Modal, Radio, Segmented, Select, Space, Spin, Table, Tag, Typography, message } = ctx.libs.antd;
-const { useCallback, useEffect, useRef, useState } = React;
+const { Alert, Button, Checkbox, Dropdown, Empty, Input, Modal, Radio, Segmented, Select, Space, Spin, Table, Tag, Tooltip, Typography, message } = ctx.libs.antd;
+const { useCallback, useEffect, useMemo, useRef, useState } = React;
 const h = React.createElement;
 
 const money = (c) => `${c < 0 ? '−' : ''}$${(Math.abs(Number(c || 0)) / 100).toFixed(2)}`;
@@ -456,6 +457,107 @@ function DisputesSection({ data }) {
   );
 }
 
+// Stripe payouts arriving in the chosen range. Each line inside is matched to a CRM payment, refund or dispute;
+// unmatched ones "need a look" (money in Stripe that the CRM doesn't have). Read-only.
+const PAYOUT_TAG = { paid: ['green', 'Paid'], in_transit: ['blue', 'On the way'], pending: ['gold', 'Pending'], failed: ['red', 'Failed'], canceled: ['default', 'Cancelled'] };
+const KIND_LABEL = { payment: 'Payment', refund: 'Refund', dispute: 'Dispute', fee: 'Stripe fee', other: 'Other' };
+function PayoutsSection({ range }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState(null);
+  const [hidden, setHidden] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    if (!range) return;
+    try {
+      const res = await ctx.api.request({ url: 'paymentAdmin:payouts', method: 'post', data: range, skipNotify: true });
+      setData(res?.data?.data || null);
+      setError('');
+    } catch (e) {
+      const code = e?.response?.status;
+      if (code === 401 || code === 403) setHidden(true);
+      else setError(errText(e));
+    }
+  }, [range?.from, range?.to]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const sync = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await ctx.api.request({ url: 'paymentAdmin:syncPayouts', method: 'post', data: {}, skipNotify: true });
+      message.success(`Checked ${res?.data?.data?.synced ?? 0} payouts with Stripe.`);
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (hidden) return null;
+  const items = data?.items || [];
+  const total = items.filter((p) => p.status !== 'failed' && p.status !== 'canceled').reduce((a, p) => a + p.amountCents, 0);
+  const needLook = items.filter((p) => p.unmatchedCount > 0 || p.balanced === false || p.status === 'failed').length;
+  const cents = (v) => (v === null || v === undefined ? h(Typography.Text, { type: 'secondary' }, '—') : money(v));
+  const columns = [
+    { title: 'Arrives', dataIndex: 'arrivalDate', key: 'arrival', width: 120, render: (v) => (v ? new Date(v).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '') },
+    { title: 'To bank', dataIndex: 'amountCents', key: 'amount', align: 'right', render: (v) => h(Typography.Text, { strong: true }, money(v)) },
+    { title: 'Status', dataIndex: 'status', key: 'status', render: (v, r) => { const t = PAYOUT_TAG[v] || ['default', v]; return h(Tooltip, { title: r.failureMessage || '' }, h(Tag, { color: t[0] }, t[1])); } },
+    { title: 'Payments', dataIndex: 'paymentsCents', key: 'payments', align: 'right', render: cents },
+    { title: 'Refunds', dataIndex: 'refundsCents', key: 'refunds', align: 'right', render: cents },
+    { title: 'Disputes', dataIndex: 'disputesCents', key: 'disputes', align: 'right', render: cents },
+    { title: 'Stripe fees', dataIndex: 'feesCents', key: 'fees', align: 'right', render: (v) => (v === null || v === undefined ? cents(v) : money(-v)) },
+    {
+      title: 'Check',
+      key: 'check',
+      render: (_, r) =>
+        !r.itemized
+          ? h(Typography.Text, { type: 'secondary' }, r.automatic ? 'Not read yet' : 'Manual payout (not itemized)')
+          : r.balanced === false
+            ? h(Tag, { color: 'red' }, "Lines don't add up")
+            : r.unmatchedCount
+              ? h(Tag, { color: 'gold' }, `${r.unmatchedCount} not in the CRM`)
+              : h(Tag, { color: 'green' }, 'All matched'),
+    },
+    { title: '', key: 'stripe', width: 110, render: (_, r) => h('a', { href: r.stripeUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Stripe') },
+  ];
+  const lineColumns = [
+    { title: 'Date', dataIndex: 'occurredAt', key: 'date', width: 170, render: (v) => fmt(v) },
+    { title: 'Line', dataIndex: 'kind', key: 'kind', render: (v, l) => KIND_LABEL[v] || l.type },
+    { title: 'Customer', dataIndex: 'customerName', key: 'customer', render: (v, l) => v || (l.matched === false ? h(Typography.Text, { type: 'secondary' }, l.description || l.sourceId || '') : '') },
+    { title: 'Amount', dataIndex: 'amountCents', key: 'amount', align: 'right', render: (v) => money(v) },
+    { title: 'Fee', dataIndex: 'feeCents', key: 'fee', align: 'right', render: (v) => (v ? money(-v) : '') },
+    { title: 'Net', dataIndex: 'netCents', key: 'net', align: 'right', render: (v) => money(v) },
+    { title: 'In the CRM', dataIndex: 'matched', key: 'matched', render: (v) => (v === null ? '' : v ? h(Tag, { color: 'green' }, 'Matched') : h(Tooltip, { title: 'Stripe has this but the CRM has no matching record. Check it in the Stripe Dashboard.' }, h(Tag, { color: 'gold' }, 'Not found'))) },
+  ];
+  return h(
+    'section',
+    { 'aria-label': 'Stripe payouts', style: { marginBottom: 16 } },
+    h(
+      Space,
+      { wrap: true, align: 'center' },
+      h(Button, { type: 'link', style: { paddingLeft: 0 }, 'aria-expanded': open, onClick: () => setOpen((v) => !v) }, `${open ? 'Hide' : 'Show'} payouts to the bank (${items.length})`),
+      items.length ? h(Typography.Text, { type: 'secondary' }, `${money(total)} in this range${needLook ? ` · ${needLook} need${needLook === 1 ? 's' : ''} a look` : ''}`) : null,
+      open ? h(Button, { size: 'small', onClick: sync, loading: busy }, 'Sync with Stripe') : null,
+    ),
+    error ? h(Alert, { type: 'error', showIcon: true, message: error, style: { marginTop: 8 } }) : null,
+    open
+      ? items.length
+        ? h(Table, {
+            size: 'small',
+            rowKey: 'id',
+            columns,
+            dataSource: items,
+            pagination: items.length > 10 ? { pageSize: 10 } : false,
+            scroll: { x: 900 },
+            expandable: { rowExpandable: (r) => r.lines && r.lines.length > 0, expandedRowRender: (r) => h(Table, { size: 'small', rowKey: 'id', columns: lineColumns, dataSource: r.lines, pagination: r.lines.length > 20 ? { pageSize: 20 } : false }) },
+          })
+        : h(Typography.Paragraph, { type: 'secondary', style: { marginTop: 8 } }, 'No payouts arriving in this range. Use Sync with Stripe to check the last 90 days.')
+      : null,
+  );
+}
+
 function Card({ label, value, sub, tone }) {
   return h(
     'div',
@@ -514,6 +616,10 @@ function PaymentsOverview() {
   );
 
   const [adding, setAdding] = useState(false);
+  const payoutRange = useMemo(() => {
+    const r = range();
+    return r ? { from: r[0].toISOString(), to: r[1].toISOString() } : null;
+  }, [range]);
   const [disputes, setDisputes] = useState(null);
   const load = useCallback(async () => {
     const data = query();
@@ -738,6 +844,7 @@ function PaymentsOverview() {
     state.error ? h(Alert, { type: 'error', showIcon: true, message: state.error, style: { marginBottom: 12 } }) : null,
     attention,
     h(DisputesSection, { data: disputes }),
+    h(PayoutsSection, { range: payoutRange }),
     cards,
     tableBar,
     !d && state.loading

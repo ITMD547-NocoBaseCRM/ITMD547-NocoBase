@@ -263,6 +263,13 @@ Stripe retries, and the membership is cancelled after the last failed retry; mem
 - The Payments overview shows a red warning while a dispute needs a response (customer, amount, reason, deadline, **Respond in Stripe**) and a "Show disputes" list (status, days left, result, Stripe link). Evidence is submitted in the Stripe Dashboard; never send customer health information.
 - A payment under an open or lost dispute shows "Disputed: …" instead of a Refund button, and `paymentAdmin:refund` refuses it (409 `disputed`) from any screen; after a won dispute it can be refunded again.
 
+### Payout reconciliation (Payments overview; Admin and Manager)
+
+- Stripe payouts to the bank are stored in `paymentPayouts` (`payments/payouts.ts`) from `payout.*` events and from **Sync with Stripe** on the Payments page (payouts created in the last 90 days, read again). For automatic payouts Stripe lists what each payout contains (balance transactions, up to 2,000 per payout, in `paymentPayoutLines`); manual payouts are not itemized by Stripe.
+- Each line is matched: a charge to the CRM payment with that charge id, a refund to the refund row with that Stripe refund id, a dispute adjustment to the stored dispute; Stripe fees and other adjustments are shown, not matched. A payment, refund or dispute line with no CRM record is **"not in the CRM"** (money in Stripe the CRM does not know about). A payout whose lines don't add up to its amount is flagged. Lines are matched again on every sync, so a payment recorded later is picked up. Reading payouts never changes payments.
+- A **failed** payout notifies Admin and Manager (Stripe returns the money to the balance; fix the bank details in Stripe).
+- Payments page: **Show payouts to the bank** lists the payouts arriving in the chosen date range (arrival date, amount, status, payments, refunds, disputes, Stripe fees, check, Stripe link); each payout opens to its lines with the customer and whether it was found in the CRM. Receptionist and Staff get 403 (the section is hidden).
+
 ### Refunds (`paymentAdmin:refund`, Admin and Manager only)
 
 - **Rules:** a reason is required, plus a submission key. At most the payment's remaining refundable amount, counting
@@ -303,7 +310,7 @@ Staff never receive `payments`, `paymentStatus`, prices or spend totals (financi
 
 1. Install the SDK (§2) and add `STRIPE_SECRET_KEY=sk_test_…` to `.env`.
 2. Install the Stripe CLI, then run `stripe login` and
-   `stripe listen --forward-to localhost:13000/api/stripe/webhook --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,charge.refunded,refund.created,refund.updated,refund.failed,charge.dispute.created,charge.dispute.updated,charge.dispute.closed,invoice.paid,invoice.payment_failed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted`
+   `stripe listen --forward-to localhost:13000/api/stripe/webhook --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,charge.refunded,refund.created,refund.updated,refund.failed,charge.dispute.created,charge.dispute.updated,charge.dispute.closed,payout.created,payout.updated,payout.paid,payout.failed,payout.canceled,invoice.paid,invoice.payment_failed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted`
    (current Stripe CLI versions require `--events`; these are the events the CRM handles). Copy the printed `whsec_…` into
    `STRIPE_WEBHOOK_SECRET`.
 3. Restart the server. Settings → Payment Settings shows **Connected · Test mode**. Switch on "Accept online payments".
@@ -456,8 +463,14 @@ All online appointment payment flows have now been executed live in Stripe test 
 - Live: the server created `paymentDisputes` and the `dispute` payment type. The owner paid an $11.00 test link with card 4000 0000 0000 0259; Stripe opened a "fraudulent" dispute (respond by Dec 20, fee $15.00). It arrived before the payment was recorded (found live, fixed by `linkPending`); after the fix it was linked to Pay Test's payment and appointment, and the Payments page showed the warning with the deadline and the Stripe link.
 - Not yet run live: the Refund-button change and a lost dispute (accepting the test dispute in Stripe).
 
+### Payout reconciliation (December 12, 2026)
+
+- Server tests (container copy, vitest): 89/89, including `payouts.test.ts` (line kinds, totals, unmatched count) and 3 payout cases in `service.test.ts` (a paid payout stored from its event with payment, refund, dispute, fee and an unknown charge matched or flagged; a payment recorded later matched on the next sync without duplicate lines; failed payout notice; roles). Panel tests: `payments-management` 18/18.
+- Live: the server created `paymentPayouts` and `paymentPayoutLines`; Sync with Stripe reached Stripe and found no payouts in the test account for the last 90 days (the sandbox has not paid out yet); the Payments page shows the empty payouts section. Matching against real payout lines is not run live yet.
+- Live (disputes, continued): the disputed $11.00 payment shows "Disputed: Needs response" with no Refund button and `paymentAdmin:refund` answers 409 `disputed`. A lost dispute is not run live yet (the test dispute has not been accepted in Stripe).
+
 ## 9. Not built yet (next phases)
 
 - Stripe Terminal (no hardware; simulated readers in test mode).
-- Customer Portal (skipped for now), scheduled reconciliation of fees and payouts.
+- Customer Portal (skipped for now).
 - Tips and taxes (none are approved).
