@@ -256,6 +256,13 @@ Stripe retries, and the membership is cancelled after the last failed retry; mem
 - **Tips never pay down an appointment balance** (they are excluded from the appointment summary), so a tip cannot make a service look paid.
 - The date filter also offers **Last 3 months** and **This year**; it opens on this month, so the older sample payments (August to November) are found with those ranges or custom dates.
 
+### Card disputes (Payments overview; Admin and Manager)
+
+- Stripe's `charge.dispute.*` events (already in the `stripe listen` command above) are stored in `paymentDisputes` (`payments/disputes.ts`): amount, reason, status, evidence deadline, Stripe's dispute fee (from the dispute's balance transactions), linked to the disputed payment by charge or payment intent. Stripe can send a dispute before the payment itself is recorded; it is linked as soon as the payment is (`linkPending`, also run before the list is shown).
+- **Owner decisions (Dec 12, 2026):** a **lost** dispute is money returned: one negative `payments` row (status refunded, type `dispute`, `refundOfPaymentId` = the disputed payment), so revenue matches the bank and the amount counts under the original category; the dispute fee is on that row and counted with the Stripe fees. A **won** dispute changes no money. **Admin and Manager** get an in-app notice for a new dispute and for each outcome. The disputed payment itself is never changed; on an appointment, the lost amount shows as owed again.
+- The Payments overview shows a red warning while a dispute needs a response (customer, amount, reason, deadline, **Respond in Stripe**) and a "Show disputes" list (status, days left, result, Stripe link). Evidence is submitted in the Stripe Dashboard; never send customer health information.
+- A payment under an open or lost dispute shows "Disputed: …" instead of a Refund button, and `paymentAdmin:refund` refuses it (409 `disputed`) from any screen; after a won dispute it can be refunded again.
+
 ### Refunds (`paymentAdmin:refund`, Admin and Manager only)
 
 - **Rules:** a reason is required, plus a submission key. At most the payment's remaining refundable amount, counting
@@ -443,8 +450,14 @@ All online appointment payment flows have now been executed live in Stripe test 
 - Server tests (container copy, vitest): 78/78, including 4 for Add payment (roles, validation, once per submission, chosen date, appointment status, tips not counted toward the balance, appointment list). Panel tests: `payments-management` 13/13.
 - Live: all 393 payments (August to December) were still in the database; the page had opened on December only. Customer search finds "pay t", "Gabriela Santos", "555-0112" and email parts; Gabriela Santos' appointments are listed with what is due; Receptionist gets 403 on recordPayment. No payment was recorded during the live check.
 
+### Card disputes (December 12, 2026)
+
+- Server tests (container copy, vitest): 84/84, including `disputes.test.ts` and 5 dispute cases in `service.test.ts` (stored and notified once, lost recorded once with the fee and counted in revenue, won changes nothing, a dispute arriving before its payment, refunds blocked while open or lost). Panel tests: `payments-management` 16/16.
+- Live: the server created `paymentDisputes` and the `dispute` payment type. The owner paid an $11.00 test link with card 4000 0000 0000 0259; Stripe opened a "fraudulent" dispute (respond by Dec 20, fee $15.00). It arrived before the payment was recorded (found live, fixed by `linkPending`); after the fix it was linked to Pay Test's payment and appointment, and the Payments page showed the warning with the deadline and the Stripe link.
+- Not yet run live: the Refund-button change and a lost dispute (accepting the test dispute in Stripe).
+
 ## 9. Not built yet (next phases)
 
 - Stripe Terminal (no hardware; simulated readers in test mode).
-- Customer Portal (skipped for now), dispute table, scheduled reconciliation of fees and payouts.
+- Customer Portal (skipped for now), scheduled reconciliation of fees and payouts.
 - Tips and taxes (none are approved).

@@ -300,6 +300,14 @@ test('card disputes: the one needing a response is flagged with its deadline and
   assert.ok(within(table).getByText('Lost'));
 });
 
+test('a disputed payment shows the dispute instead of a Refund button', async () => {
+  const disputedRow = { ...ROWS[1], id: '95', customerName: 'Disputed Customer', refundableCents: 0, refunds: [], dispute: { status: 'needs_response', label: 'Needs response', blocksRefund: true } };
+  await mount({ report: { ...REPORT, items: [disputedRow], total: 1 } });
+  const row = screen.getByText('Disputed Customer').closest('tr');
+  assert.ok(within(row).getByText('Disputed: Needs response'));
+  assert.equal(within(row).queryByRole('button', { name: 'Refund' }), null);
+});
+
 test('no disputes: nothing extra on the page', async () => {
   await mount({ disputes: { items: [], open: 0, needsResponse: 0 } });
   assert.equal(screen.queryByRole('region', { name: 'Card disputes' }), null);

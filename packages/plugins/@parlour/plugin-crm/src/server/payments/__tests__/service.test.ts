@@ -23,6 +23,7 @@ const matches = (row: Row, filter: any = {}): boolean =>
         return (!('$gte' in cond) || t >= new Date(cond.$gte).getTime()) && (!('$lt' in cond) || t < new Date(cond.$lt).getTime());
       }
       if ('$notIn' in cond) return !cond.$notIn.includes(v);
+      if ('$eq' in cond) return cond.$eq === null ? v === null || v === undefined : String(v) === String(cond.$eq);
       return false;
     }
     return String(v) === String(cond);
@@ -335,6 +336,40 @@ describe('card disputes', () => {
     const r = await svc.revenue(deskCtx('admin'), { start: '2026-12-01', end: '2026-12-31' });
     expect(r.totals).toMatchObject({ receivedCents: 13900, refundedCents: 13900, netCents: 0, feesCents: 433 + 1500 });
     expect(r.categories.find((c: any) => c.key === 'services')).toMatchObject({ refundedCents: 13900 });
+  });
+
+  it('a payment under an open or lost dispute cannot be refunded and shows the dispute; after a win it can again', async () => {
+    const { svc } = makeService();
+    seed();
+    vi.spyOn(svc, 'notifyFinance').mockResolvedValue(undefined as any);
+    await svc.handleWebhook(event('evt_r1', 'charge.dispute.created', dispute('needs_response')), 'good');
+    const range = { from: '2026-12-01T06:00:00Z', to: '2027-01-01T06:00:00Z' };
+    let row = (await svc.report(deskCtx('admin'), range)).items.find((x: any) => x.id === '90');
+    expect(row).toMatchObject({ refundableCents: 0, dispute: { status: 'needs_response', label: 'Needs response', blocksRefund: true } });
+    await expect(svc.refund(deskCtx('admin'), { paymentId: 90, amount: '10.00', reason: 'goodwill', stillOwed: false, idempotencyKey: 'disputedrefund0001' })).rejects.toMatchObject({ status: 409, code: 'disputed' });
+    expect(stripe.createRefund).not.toHaveBeenCalled();
+    await svc.handleWebhook(event('evt_r2', 'charge.dispute.closed', dispute('won')), 'good');
+    row = (await svc.report(deskCtx('admin'), range)).items.find((x: any) => x.id === '90');
+    expect(row).toMatchObject({ refundableCents: 13900, dispute: { status: 'won', blocksRefund: false } });
+  });
+
+  it('a dispute that arrives before its payment is linked once the payment is recorded, also when already lost', async () => {
+    const { svc } = makeService();
+    tables.customers = [{ id: 7, firstName: 'Pay', lastName: 'Test' }];
+    vi.spyOn(svc, 'notifyFinance').mockResolvedValue(undefined as any);
+    await svc.handleWebhook(event('evt_e1', 'charge.dispute.created', dispute('needs_response')), 'good');
+    await svc.handleWebhook(event('evt_e2', 'charge.dispute.created', dispute('needs_response', { id: 'dp_2', charge: 'ch_8', payment_intent: 'pi_8' })), 'good');
+    await svc.handleWebhook(event('evt_e3', 'charge.dispute.closed', dispute('lost', { id: 'dp_2', charge: 'ch_8', payment_intent: 'pi_8', balance_transactions: [{ fee: 1500 }] })), 'good');
+    expect(tables.paymentDisputes.map((d: any) => d.paymentId ?? null)).toEqual([null, null]);
+    const loss = tables.payments.find((p: any) => p.paymentType === 'dispute');
+    expect(loss).toMatchObject({ amount: -139, refundOfPaymentId: null, customerId: null }); // the money left the bank either way
+    seed(); // payment 90 (ch_9) arrives
+    tables.payments.push({ id: 91, appointmentId: 1, customerId: 7, amount: 139, status: 'paid', paymentType: 'service', paymentProvider: 'stripe', providerChargeId: 'ch_8', paymentDate: '2026-12-10T21:30:00Z' });
+    const list = await svc.listDisputes(deskCtx('admin'));
+    expect(tables.paymentDisputes.map((d: any) => d.paymentId)).toEqual([90, 91]);
+    expect(list.items.every((i: any) => i.customerName === 'Pay Test')).toBe(true);
+    expect(loss).toMatchObject({ refundOfPaymentId: 91, customerId: 7, appointmentId: 1 });
+    expect(tables.payments.filter((p: any) => p.paymentType === 'dispute')).toHaveLength(1);
   });
 
   it('a won dispute changes no money; the list is for Admin and Manager, open ones first with days left', async () => {

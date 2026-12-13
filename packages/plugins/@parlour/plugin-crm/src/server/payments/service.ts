@@ -8,7 +8,7 @@ import { PaymentSettings, bookingOptions, readPaymentSettings, validateSettings 
 import { PaymentProvider, ProviderCheckoutState, StripeProvider, loadStripeSdk } from './provider';
 import { MEMBERSHIP_PURPOSE, MembershipBilling } from './memberships';
 import { PACKAGE_PURPOSE, PackageCredits } from './packages';
-import { PaymentDisputes } from './disputes';
+import { DISPUTE_OPEN, PaymentDisputes, STATUS_LABELS as DISPUTE_LABELS } from './disputes';
 import { RangeError_, addDays as addDaysYmd, breakdown, resolveRange, startOfDay, validTimeZone, ymdIn } from './revenue';
 import { ReportQueryError, filterRows, pageOf, parseReportQuery, toReportRow, totalsOf } from './report';
 import { canMoveAttempt, checkoutOutcome, refundOutcome, summarize } from './status';
@@ -411,6 +411,8 @@ export class PaymentService {
       { providerChargeId: d.chargeId, receiptUrl: d.receiptUrl, processingFee: d.feeCents === null ? null : Number(fromCents(d.feeCents)), cardBrand: d.cardBrand, cardLast4: d.cardLast4 },
       { where: { id: paymentId }, hooks: false },
     );
+    // A dispute can arrive before its payment is recorded; link it now that the charge is known.
+    await this.disputes.linkPending().catch((error: any) => this.app.logger.warn('payments: dispute link failed', { error: error?.message }));
   }
 
   /** The Checkout Session ended without payment (expired / failed): release the hold if there is one. */
@@ -802,6 +804,12 @@ export class PaymentService {
     try {
       payment = plain(await this.model('payments').findOne({ where: { id: input.paymentId }, lock: transaction.LOCK.UPDATE, transaction }));
       if (!payment || payment.status !== 'paid' || cents(payment.amount) <= 0) throw new PaymentError('not_refundable', 'Only a received payment can be refunded.', 409);
+      const dispute = plain(await this.repo('paymentDisputes').findOne({ filter: { paymentId: payment.id, status: { $in: [...DISPUTE_OPEN, 'lost'] } }, transaction }));
+      if (dispute) {
+        throw new PaymentError('disputed', dispute.status === 'lost'
+          ? 'This payment was disputed and the dispute was lost: the money has already gone back to the customer.'
+          : 'This payment is under a card dispute. Resolve it in the Stripe Dashboard instead of refunding.', 409);
+      }
       // "Still owed?" is about an appointment's balance; payments without an appointment (packages, memberships) skip it.
       if (payment.appointmentId && !stillOwedGiven) throw new PaymentError('still_owed', 'Choose whether the customer still owes the refunded amount.', 422);
       if (!payment.appointmentId) stillOwed = true;
@@ -1044,12 +1052,18 @@ export class PaymentService {
     const paidIds = page.rows.filter((r) => r.status === 'paid' && r.amountCents > 0 && r.type !== 'refund').map((r) => r.id);
     const refunds = paidIds.length ? (await this.repo('paymentRefunds').find({ filter: { paymentId: { $in: paidIds } } })).map(plain) : [];
     const refundsOf = (id: string) => refunds.filter((r: any) => String(r.paymentId) === id);
+    // A payment under an open or lost dispute cannot be refunded (Stripe refuses it; a lost one was already returned).
+    const disputed = paidIds.length ? (await this.repo('paymentDisputes').find({ filter: { paymentId: { $in: paidIds } }, sort: ['-openedAt'] })).map(plain) : [];
+    const disputeOf = (id: string) => disputed.find((d: any) => String(d.paymentId) === id) || null;
     const listed = page.rows.map((r) => {
       const own = refundsOf(r.id);
       const held = own.filter((x: any) => x.status === 'pending' || x.status === 'succeeded').reduce((a: number, x: any) => a + Number(x.amountCents || 0), 0);
+      const d: any = disputeOf(r.id);
+      const blocked = !!d && (DISPUTE_OPEN.includes(d.status) || d.status === 'lost');
       return {
         ...r,
-        refundableCents: r.status === 'paid' && r.amountCents > 0 && r.type !== 'refund' ? Math.max(0, r.amountCents - held) : 0,
+        dispute: d ? { status: d.status, label: DISPUTE_LABELS[d.status] || d.status, blocksRefund: blocked } : null,
+        refundableCents: !blocked && r.status === 'paid' && r.amountCents > 0 && r.type !== 'refund' ? Math.max(0, r.amountCents - held) : 0,
         refunds: own.map((x: any) => ({ id: String(x.id), amountCents: Number(x.amountCents), status: x.status, reason: x.reason, stillOwed: x.stillOwed !== false, at: x.createdAt })),
       };
     });

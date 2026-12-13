@@ -200,9 +200,43 @@ export class PaymentDisputes {
     return id;
   }
 
+  /**
+   * Links disputes that arrived before their payment was recorded (Stripe sends the dispute and the payment at the
+   * same moment for some cards). Called after a Stripe payment is recorded and before the list is shown.
+   */
+  async linkPending() {
+    const rows = (await this.repo('paymentDisputes').find({ filter: { paymentId: { $eq: null } }, limit: 100 })).map(plain);
+    for (const r of rows) {
+      await this.serial(`dispute:${r.providerDisputeId}`, async () => {
+        const fresh = plain(await this.repo('paymentDisputes').findOne({ filterByTk: r.id }));
+        if (!fresh || fresh.paymentId) return;
+        let payment: any = null;
+        if (fresh.providerChargeId) payment = plain(await this.repo('payments').findOne({ filter: { providerChargeId: fresh.providerChargeId, status: 'paid' } }));
+        if (!payment && fresh.providerPaymentIntentId) payment = plain(await this.repo('payments').findOne({ filter: { providerPaymentIntentId: fresh.providerPaymentIntentId, status: 'paid' } }));
+        if (!payment) return;
+        const link = { paymentId: payment.id, appointmentId: payment.appointmentId ?? null, customerId: payment.customerId ?? null };
+        await this.repo('paymentDisputes').update({ filterByTk: fresh.id, values: link });
+        await this.svc.audit('dispute_linked', null, { paymentId: payment.id, appointmentId: payment.appointmentId }, { disputeId: fresh.providerDisputeId });
+        if (fresh.status === 'lost') {
+          if (fresh.disputePaymentId) {
+            // The loss was recorded without its payment: attach it now so it counts under the right customer and category.
+            await this.repo('payments').update({
+              filterByTk: fresh.disputePaymentId,
+              values: { refundOfPaymentId: payment.id, customerId: payment.customerId ?? null, appointmentId: payment.appointmentId ?? null, customerMembershipId: payment.customerMembershipId ?? null, packagePurchaseId: payment.packagePurchaseId ?? null },
+            });
+            if (payment.appointmentId) await this.svc.refreshAppointmentStatus(payment.appointmentId);
+          } else {
+            await this.recordLoss({ ...fresh, ...link }, payment);
+          }
+        }
+      });
+    }
+  }
+
   /** Payments → Disputes (Admin and Manager): open disputes first, then the latest closed ones. */
   async list(ctx: any, actor: { roles: string[] }) {
     if (!actor.roles.some((r) => this.roles.finance.includes(r))) throw this.fail('forbidden', 'Only Admin and Manager can see disputes.', 403);
+    await this.linkPending().catch(() => undefined);
     const rows = (await this.repo('paymentDisputes').find({ sort: ['-openedAt', '-id'], limit: 200 })).map(plain);
     const customerIds = Array.from(new Set(rows.map((r: any) => r.customerId).filter((v: any) => v !== null && v !== undefined).map(String)));
     const customers = customerIds.length ? (await this.repo('customers').find({ filter: { id: { $in: customerIds } }, fields: ['id', 'firstName', 'lastName'] })).map(plain) : [];

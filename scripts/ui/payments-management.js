@@ -679,7 +679,14 @@ function PaymentsOverview() {
       width: 110,
       render: (v, r) => {
         const tg = (r.type === 'refund' ? STATUS_TAG.refunded : STATUS_TAG[v]) || ['default', v];
-        return h(Space, { size: 2, wrap: true }, h(Tag, { color: tg[0] }, tg[1]), r.type && r.type !== 'refund' && r.type !== 'service' ? h(Tag, null, TYPE[r.type] || r.type) : null);
+        return h(
+          Space,
+          { size: 2, wrap: true },
+          h(Tag, { color: tg[0] }, tg[1]),
+          r.type && r.type !== 'refund' && r.type !== 'service' ? h(Tag, null, TYPE[r.type] || r.type) : null,
+          // Disputed payments can't be refunded here (open: resolve it in Stripe; lost: already returned).
+          r.dispute ? h(Tag, { color: DISPUTE_TAG[r.dispute.status] || 'default', title: r.dispute.blocksRefund ? 'Card dispute: refunds are not possible while it is open or after it was lost' : 'Card dispute' }, `Disputed: ${r.dispute.label}`) : null,
+        );
       },
     },
     {
