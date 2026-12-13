@@ -1,0 +1,181 @@
+{
+  "note": "Old menu page \"Attendance Settings\" removed 2026-12-10, replaced by Settings -> Attendance Settings (pm.attendance-settings). Restore: create a flowPage route with this title/icon under parentId, then add a JS block with scripts/ui/attendance-settings.js.",
+  "route": {
+    "id": "400159272796160",
+    "title": "Attendance Settings",
+    "type": "flowPage",
+    "schemaUid": "obrha85svhm",
+    "parentId": "388680870985728",
+    "icon": "SafetyCertificateOutlined",
+    "sort": 1795834810520921,
+    "hideInMenu": false,
+    "enableTabs": false,
+    "children": [
+      {
+        "id": "400159274893312",
+        "title": "Untitled",
+        "type": "tabs",
+        "schemaUid": "nc3l0xak19l",
+        "hidden": true
+      }
+    ]
+  },
+  "tree": {
+    "parentId": "obrha85svhm",
+    "subKey": "page",
+    "subType": "object",
+    "use": "RootPageModel",
+    "props": {
+      "routeId": 400159272796160,
+      "title": "Attendance Settings",
+      "enableTabs": false,
+      "displayTitle": true,
+      "icon": "SafetyCertificateOutlined",
+      "enableHeader": null
+    },
+    "stepParams": {
+      "pageSettings": {
+        "general": {
+          "title": "Attendance Settings",
+          "displayTitle": true,
+          "enableTabs": false,
+          "icon": "SafetyCertificateOutlined",
+          "enableHeader": null
+        }
+      }
+    },
+    "parent": "obrha85svhm",
+    "uid": "tc0hf213zrz",
+    "subModels": {
+      "tabs": [
+        {
+          "uid": "nc3l0xak19l",
+          "use": "RootPageTabModel",
+          "props": {
+            "route": {
+              "createdAt": "2026-11-28T03:00:11.158Z",
+              "updatedAt": "2026-11-28T03:00:13.032Z",
+              "id": 400159274893312,
+              "parentId": 400159272796160,
+              "title": "Untitled",
+              "tooltip": null,
+              "icon": null,
+              "schemaUid": "nc3l0xak19l",
+              "menuSchemaUid": null,
+              "tabSchemaName": "wxgqdcj9la8",
+              "type": "tabs",
+              "options": {
+                "flowRegistry": {}
+              },
+              "sort": 1795834810520900,
+              "hideInMenu": null,
+              "enableTabs": null,
+              "enableHeader": null,
+              "displayTitle": null,
+              "hidden": true,
+              "createdById": null,
+              "updatedById": null,
+              "children": []
+            },
+            "title": "Untitled",
+            "icon": null
+          },
+          "decoratorProps": {},
+          "flowRegistry": {},
+          "stepParams": {
+            "pageTabSettings": {
+              "tab": {
+                "title": "Untitled",
+                "icon": null
+              }
+            }
+          },
+          "subModels": {
+            "grid": {
+              "parentId": "nc3l0xak19l",
+              "subKey": "grid",
+              "subType": "object",
+              "use": "BlockGridModel",
+              "props": {
+                "rows": {
+                  "autoRow1": [
+                    [
+                      "dvvrff5w7ht"
+                    ]
+                  ]
+                },
+                "sizes": {
+                  "autoRow1": [
+                    24
+                  ]
+                },
+                "rowOrder": [
+                  "autoRow1"
+                ]
+              },
+              "stepParams": {
+                "gridSettings": {
+                  "grid": {
+                    "rows": {
+                      "autoRow1": [
+                        [
+                          "dvvrff5w7ht"
+                        ]
+                      ]
+                    },
+                    "sizes": {
+                      "autoRow1": [
+                        24
+                      ]
+                    },
+                    "rowOrder": [
+                      "autoRow1"
+                    ]
+                  }
+                }
+              },
+              "uid": "40errl5k7sp",
+              "subModels": {
+                "items": [
+                  {
+                    "parentId": "40errl5k7sp",
+                    "subKey": "items",
+                    "subType": "array",
+                    "use": "JSBlockModel",
+                    "props": {},
+                    "decoratorProps": {},
+                    "stepParams": {
+                      "jsSettings": {
+                        "runJs": {
+                          "version": "v2",
+                          "code": "<see scripts/ui/attendance-settings.js (identical after CRLF->LF), 19496 chars>"
+                        }
+                      }
+                    },
+                    "uid": "dvvrff5w7ht",
+                    "parent": "40errl5k7sp",
+                    "sortIndex": 1,
+                    "popup": {
+                      "mode": "local"
+                    }
+                  }
+                ]
+              },
+              "parent": "nc3l0xak19l",
+              "sortIndex": 1,
+              "popup": {
+                "mode": "local"
+              }
+            }
+          },
+          "popup": {
+            "mode": "local"
+          }
+        }
+      ]
+    },
+    "popup": {
+      "mode": "local"
+    }
+  }
+}

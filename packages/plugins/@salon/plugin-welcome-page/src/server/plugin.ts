@@ -4,7 +4,7 @@ import { normalizeReference } from './booking/lookup';
 import { FixedWindowLimiter } from './booking/rate-limit';
 
 const PUBLIC_RESOURCE = 'publicBooking';
-const PUBLIC_ACTIONS = ['catalog', 'options', 'dates', 'slots', 'sendCode', 'verifyCode', 'book', 'manage', 'cancel', 'rescheduleOptions', 'reschedule', 'requestManageLink'];
+const PUBLIC_ACTIONS = ['catalog', 'options', 'dates', 'slots', 'sendCode', 'verifyCode', 'book', 'manage', 'cancel', 'rescheduleOptions', 'reschedule', 'requestManageLink', 'paymentStatus', 'retryPayment', 'payAtStudio'];
 const BOOKING_TABLES = ['onlineBookings', 'onlineBookingVerifications', 'onlineBookingRequests', 'onlineBookingSettings'];
 // Admin may edit the settings row; every other booking table is read-only for Admin and closed to everyone else.
 const ADMIN_EDITABLE: Record<string, string[]> = { onlineBookingSettings: ['list', 'get', 'update'] };
@@ -46,6 +46,10 @@ export class PluginWelcomePageServer extends Plugin {
   async load() {
     this.registerPublicResource();
     this.registerGuard();
+    // A booking paid online (confirmed by the CRM's payment service from a verified Stripe event).
+    this.app.on('bw.payments.bookingPaid', ({ onlineBookingId }: any) => {
+      this.booking.onPaymentConfirmed(onlineBookingId).catch((error) => this.app.logger.warn('online-booking: payment follow-up failed', { error: error instanceof Error ? error.message : 'unknown error' }));
+    });
     // Deployments run `yarn start` without `nocobase upgrade`: create the booking tables on start when missing.
     this.app.on('beforeStart', async () => {
       for (const name of BOOKING_TABLES) {
@@ -53,6 +57,19 @@ export class PluginWelcomePageServer extends Plugin {
         if (collection && !(await collection.existsInDb())) {
           await collection.sync();
           this.app.logger.info(`online-booking: created the ${name} table`);
+        } else if (name === 'onlineBookings' && collection) {
+          // Online payment: encrypted management token kept until the confirmation email is sent.
+          try {
+            const qi = this.db.sequelize.getQueryInterface();
+            const table = collection.model.getTableName();
+            const columns = await qi.describeTable(table);
+            if (!columns.pendingManageToken) {
+              await qi.addColumn(table, 'pendingManageToken', { type: 'TEXT' });
+              this.app.logger.info('online-booking: added onlineBookings.pendingManageToken');
+            }
+          } catch (error) {
+            this.app.logger.warn('online-booking: could not add pendingManageToken', { error: error instanceof Error ? error.message : String(error) });
+          }
         } else if (name === 'onlineBookingSettings' && collection) {
           // Settings gained a column (changeCutoffHours): add it when missing, without touching existing data.
           try {
@@ -129,6 +146,9 @@ export class PluginWelcomePageServer extends Plugin {
         cancel: run('change', (ctx) => this.booking.cancel(ctx.get(TOKEN_HEADER), values(ctx).reason)),
         rescheduleOptions: run('manage', (ctx) => this.booking.rescheduleOptions(ctx.get(TOKEN_HEADER), pick(values(ctx), ['month', 'date']))),
         reschedule: run('change', (ctx) => this.booking.reschedule(ctx.get(TOKEN_HEADER), values(ctx).startTime)),
+        paymentStatus: run('manage', (ctx) => this.booking.paymentStatus(ctx.get(TOKEN_HEADER))),
+        retryPayment: run('change', (ctx) => this.booking.retryPayment(ctx.get(TOKEN_HEADER))),
+        payAtStudio: run('change', (ctx) => this.booking.payAtStudio(ctx.get(TOKEN_HEADER))),
         requestManageLink: run('lookupIp', async (ctx) => {
           const ref = normalizeReference(values(ctx).reference);
           if (ref) limit(this.limiters.lookupRef, `ref:${ref}`, ctx);
@@ -158,7 +178,7 @@ export class PluginWelcomePageServer extends Plugin {
           const roles: string[] = ctx.state.currentRoles?.length ? ctx.state.currentRoles : [ctx.state.currentRole || 'anonymous'];
           const allowedActions = ADMIN_EDITABLE[resource] || ['list', 'get'];
           if (!allowedActions.includes(ctx.permission?.actionName) || !roles.some((r) => r === 'root' || r === 'admin')) ctx.throw(403, 'No permissions');
-          ctx.action.mergeParams({ except: ['manageTokenHash', 'idempotencyKey', 'codeHash', 'sessionHash', 'emailHash'] });
+          ctx.action.mergeParams({ except: ['manageTokenHash', 'pendingManageToken', 'idempotencyKey', 'codeHash', 'sessionHash', 'emailHash'] });
         }
         await next();
       },

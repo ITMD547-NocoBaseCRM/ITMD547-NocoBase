@@ -1,0 +1,871 @@
+{
+ "note": "Payments page blocks removed 2026-12-10 (replaced by the Payments overview, scripts/ui/payments-management.js). Grid layout before removal and the three removed blocks (toolbar JS, table controls JS, payments table) as returned by flowSurfaces:get.",
+ "page": "p5204r8vt98",
+ "gridUid": "bjgg08ma2x7",
+ "gridLayoutBefore": {
+  "rows": {
+   "overview": [
+    [
+     "hjq2cq7gw2f"
+    ]
+   ],
+   "row1": [
+    [
+     "20q7gmmk6p5"
+    ]
+   ],
+   "bwtc": [
+    [
+     "hedg8vehjhf"
+    ]
+   ],
+   "row2": [
+    [
+     "kcuthktxan6"
+    ]
+   ]
+  },
+  "sizes": {
+   "overview": [
+    24
+   ],
+   "row1": [
+    24
+   ],
+   "bwtc": [
+    24
+   ],
+   "row2": [
+    24
+   ]
+  },
+  "rowOrder": [
+   "overview",
+   "row1",
+   "bwtc",
+   "row2"
+  ]
+ },
+ "blocks": [
+  {
+   "parentId": "bjgg08ma2x7",
+   "subKey": "items",
+   "subType": "array",
+   "use": "JSBlockModel",
+   "props": {},
+   "decoratorProps": {},
+   "stepParams": {
+    "jsSettings": {
+     "runJs": {
+      "version": "v2",
+      "code": "const CFG = {\"collection\":\"payments\",\"table\":\"kcuthktxan6\",\"noun\":\"Payments\",\"search\":{\"fields\":[\"customer.firstName\",\"customer.lastName\",\"transactionReference\",\"notes\"],\"placeholder\":\"Search customer, reference or notes\"},\"selects\":[{\"field\":\"status\",\"placeholder\":\"All statuses\"},{\"field\":\"paymentType\",\"placeholder\":\"All types\"},{\"field\":\"paymentMethod\",\"placeholder\":\"All methods\"}],\"dateRange\":{\"field\":\"paymentDate\",\"label\":\"Paid\"},\"kpis\":[{\"label\":\"Paid\",\"select\":\"status\",\"value\":\"paid\",\"color\":\"#16a34a\"},{\"label\":\"Pending\",\"select\":\"status\",\"value\":\"pending\",\"color\":\"#2563eb\"},{\"label\":\"Failed\",\"select\":\"status\",\"value\":\"failed\",\"color\":\"#dc2626\"},{\"label\":\"Refunded\",\"select\":\"status\",\"value\":\"refunded\",\"color\":\"#ea580c\"}],\"columns\":[{\"key\":\"customer.firstName\",\"label\":\"Customer\",\"rel\":{\"collection\":\"customers\",\"label\":[\"firstName\",\"lastName\"]}},{\"key\":\"amount\",\"label\":\"Amount\"},{\"key\":\"paymentType\",\"label\":\"Type\"},{\"key\":\"paymentMethod\",\"label\":\"Method\"},{\"key\":\"paymentDate\",\"label\":\"Payment date\"},{\"key\":\"status\",\"label\":\"Status\"},{\"key\":\"transactionReference\",\"label\":\"Reference\"},{\"key\":\"notes\",\"label\":\"Notes\"}]};\nlet CAN_IMPORT = true;\ntry {\n  const __acl = ctx.acl;\n  if (__acl && typeof __acl.aclCheck === 'function') {\n    const __ok = await __acl.aclCheck({ dataSourceKey: 'main', resourceName: CFG.collection, actionName: 'create' });\n    CAN_IMPORT = !!__ok;\n  }\n} catch (e) { CAN_IMPORT = true; }\n\nconst React = ctx.React; const antd = ctx.antd; const dayjs = ctx.dayjs;\nconst { useState, useEffect, useRef, useMemo } = React;\nconst { Input, Select, DatePicker, Button, Space, Upload, message, Tooltip } = antd;\nconst h = React.createElement;\nconst GROUP = 'toolbar-' + CFG.table;\nconst clean = (s) => String(s ?? '').replace(/^\\{\\{\\s*t\\(\\s*[\"'](.*)[\"']\\s*\\)\\s*\\}\\}$/, '$1');\nconst getTable = () => ctx.engine.getModel(CFG.table);\nconst req = async (url, params) => (await ctx.api.request({ url, params })).data;\nconst getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);\n\nconst bgColor = document.body.style.getPropertyValue('--colorBgContainer');\nconst isDarkMode = bgColor.trim().toLowerCase() === '#141414';\n\n\nfunction buildFilter(st, skipSelect) {\n  const and = [];\n  const q = (st.q || '').trim();\n  if (q && CFG.search) and.push({ $or: CFG.search.fields.map((f) => ({ [f]: { $includes: q } })) });\n  (CFG.selects || []).forEach((s) => {\n    const v = st.sel[s.field];\n    if (skipSelect && skipSelect === s.field) return;\n    if (v !== undefined && v !== null && v !== '') and.push({ [s.field]: { $eq: v } });\n  });\n  if (CFG.dateRange && st.range && st.range[0] && st.range[1]) {\n    const f = CFG.dateRange.field;\n    if (CFG.dateRange.dateOnly) and.push({ [f]: { $gte: st.range[0].format('YYYY-MM-DD') } }, { [f]: { $lte: st.range[1].format('YYYY-MM-DD') } });\n    else and.push({ [f]: { $gte: st.range[0].startOf('day').toISOString() } }, { [f]: { $lte: st.range[1].endOf('day').toISOString() } });\n  }\n  return and.length ? { $and: and } : {};\n}\nconst merge = (a, b) => { const x = [a, b].filter((f) => f && Object.keys(f).length); return x.length ? { $and: x } : {}; };\n\nfunction parseCSV(text) {\n  const rows = []; let row = [], cur = '', q = false;\n  for (let i = 0; i < text.length; i++) {\n    const c = text[i];\n    if (q) { if (c === '\"') { if (text[i + 1] === '\"') { cur += '\"'; i++; } else q = false; } else cur += c; }\n    else if (c === '\"') q = true;\n    else if (c === ',') { row.push(cur); cur = ''; }\n    else if (c === '\\n' || c === '\\r') { if (c === '\\r' && text[i + 1] === '\\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }\n    else cur += c;\n  }\n  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }\n  return rows.filter((r) => r.some((v) => String(v).trim() !== ''));\n}\nconst csvCell = (v) => { const s = v == null ? '' : String(v); return /[\",\\n\\r]/.test(s) ? '\"' + s.replace(/\"/g, '\"\"') + '\"' : s; };\n\nfunction Toolbar() {\n  const [meta, setMeta] = useState({ fields: {} });\n  const [relOpts, setRelOpts] = useState({});\n  const [st, setSt] = useState({ q: '', sel: {}, range: null });\n  const [counts, setCounts] = useState({});\n  const [busy, setBusy] = useState(false);\n  const timer = useRef(); const dlRef = useRef();\n\n  useEffect(() => { (async () => {\n    const coll = ctx.dataSourceManager.getDataSource('main').collectionManager.getCollection(CFG.collection); const c = { data: { fields: (coll ? coll.getFields() : []).map((f) => ({ name: f.name, interface: f.interface, enum: f.enum || (f.options && f.options.enum), uiSchema: f.uiSchema || (f.options && f.options.uiSchema) })) } };\n    const fields = {}; (c.data.fields || []).forEach((f) => { fields[f.name] = f; });\n    setMeta({ fields });\n    const ro = {};\n    for (const s of [...(CFG.selects || []), ...(CFG.columns || []).filter((c) => c.rel).map((c) => ({ rel: c.rel }))]) {\n      if (!s.rel || ro[s.rel.collection]) continue;\n      const r = await req(s.rel.collection + ':list', { paginate: false });\n      ro[s.rel.collection] = (r.data || []).map((x) => ({ value: x.id, label: s.rel.label.map((k) => x[k]).filter(Boolean).join(' ') || String(x.id), raw: x }));\n    }\n    setRelOpts(ro);\n  })().catch((e) => console.error(e)); }, []);\n\n  const enumOpts = (field) => (meta.fields[field]?.enum || meta.fields[field]?.uiSchema?.enum || []).map((e) => ({ value: e.value, label: clean(e.label) }));\n  const selOptions = (s) => s.rel ? (relOpts[s.rel.collection] || []).map(({ value, label }) => ({ value, label })) : s.options ? s.options.map(([value, label]) => ({ value, label })) : enumOpts(s.field);\n\n  // BW-METRIC-CARDS v1: card counts skip the card's own field, so switching cards only needs the new total.\n  const countSeq = useRef(0); const lastKpiKey = useRef(null);\n  const refreshCounts = async (state) => {\n    const seq = ++countSeq.current;\n    const kpiKey = JSON.stringify({ ...state, sel: Object.fromEntries(Object.entries(state.sel || {}).filter(([s]) => !(CFG.kpis || []).some((k) => k.select === s))) });\n    const kpiSame = kpiKey === lastKpiKey.current;\n    const base = buildFilter(state);\n    const out = {};\n    const jobs = [req(CFG.collection + ':list', { pageSize: 1, filter: base }).then((r) => { out.__view = r.meta?.count ?? 0; })];\n    if (!kpiSame) for (const k of CFG.kpis || []) {\n      const f = merge(buildFilter(state, k.select), { [k.select]: { $eq: k.value } });\n      jobs.push(req(CFG.collection + ':list', { pageSize: 1, filter: f }).then((r) => { out[k.label] = r.meta?.count ?? 0; }));\n    }\n    await Promise.all(jobs);\n    if (seq !== countSeq.current) return;\n    lastKpiKey.current = kpiKey;\n    setCounts((prev) => (kpiSame ? { ...prev, ...out } : out));\n  };\n\n  const apply = async (state) => {\n    const t = getTable(); const f = buildFilter(state);\n    if (t?.resource) {\n      if (Object.keys(f).length) t.resource.addFilterGroup(GROUP, f); else t.resource.removeFilterGroup(GROUP);\n      t.resource.setPage(1); await t.resource.refresh();\n    }\n    refreshCounts(state).catch(() => {});\n  };\n  useEffect(() => { refreshCounts(st).catch(() => {}); }, []);\n\n  const update = (patch, debounce) => {\n    const next = { ...st, ...patch, sel: { ...st.sel, ...(patch.sel || {}) } };\n    setSt(next);\n    clearTimeout(timer.current);\n    if (debounce) timer.current = setTimeout(() => apply(next), 350); else apply(next);\n  };\n  const clearAll = () => { const n = { q: '', sel: {}, range: null }; setSt(n); apply(n); };\n\n  const fmt = (col, v) => {\n    if (v == null) return '';\n    const f = meta.fields[col.key.split('.')[0]];\n    if (col.key.includes('.')) return v;\n    if (f?.interface === 'select') { const o = enumOpts(col.key).find((e) => e.value === v); return o ? o.label : v; }\n    if (f?.interface === 'datetime' || f?.interface === 'createdAt' || f?.interface === 'updatedAt') return dayjs(v).format('YYYY-MM-DD HH:mm');\n    if (f?.interface === 'checkbox') return v ? 'Yes' : 'No';\n    return v;\n  };\n\n  const exportCSV = async () => {\n    setBusy(true);\n    try {\n      const appends = [...new Set(CFG.columns.filter((c) => c.key.includes('.')).map((c) => c.key.split('.')[0]))];\n      const r = await req(CFG.collection + ':list', { paginate: false, filter: buildFilter(st), appends, sort: CFG.sort || ['-createdAt'] });\n      const rows = r.data || [];\n      const lines = [CFG.columns.map((c) => csvCell(c.label)).join(',')];\n      rows.forEach((row) => lines.push(CFG.columns.map((c) => csvCell(fmt(c, c.rel ? (getPath(row, c.key.split('.')[0]) ? c.rel.label.map((k) => getPath(row, c.key.split('.')[0])[k]).filter(Boolean).join(' ') : '') : getPath(row, c.key)))).join(',')));\n      const blob = new Blob(['﻿' + lines.join('\\r\\n')], { type: 'text/csv;charset=utf-8' });\n      const url = URL.createObjectURL(blob);\n      const a = dlRef.current; a.href = url; a.download = CFG.collection + '-' + dayjs().format('YYYY-MM-DD') + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);\n      message.success('Exported ' + rows.length + ' rows');\n    } catch (e) { message.error('Export failed: ' + (e?.message || e)); } finally { setBusy(false); }\n  };\n\n  const toValue = (col, raw) => {\n    const s = String(raw ?? '').trim(); if (s === '') return undefined;\n    if (col.rel) {\n      const opts = relOpts[col.rel.collection] || []; const low = s.toLowerCase();\n      const hit = opts.find((o) => o.label.toLowerCase() === low) || opts.find((o) => String(o.raw[col.rel.label[0]] || '').toLowerCase() === low) || opts.find((o) => String(o.value) === s);\n      if (!hit) throw new Error(col.label + ' \"' + s + '\" not found');\n      return { id: hit.value };\n    }\n    const f = meta.fields[col.key];\n    if (f?.interface === 'select') { const o = enumOpts(col.key).find((e) => e.label.toLowerCase() === s.toLowerCase() || String(e.value).toLowerCase() === s.toLowerCase()); if (!o) throw new Error(col.label + ' \"' + s + '\" is not a valid option'); return o.value; }\n    if (f?.interface === 'checkbox') return /^(yes|true|1|y)$/i.test(s);\n    if (f?.interface === 'number' || f?.interface === 'integer') { const n = Number(s); if (Number.isNaN(n)) throw new Error(col.label + ' \"' + s + '\" is not a number'); return n; }\n    if (f?.interface === 'dateOnly') { const d = dayjs(s); if (!d.isValid()) throw new Error(col.label + ' \"' + s + '\" is not a date'); return d.format('YYYY-MM-DD'); }\n    if (f?.interface === 'datetime') { const d = dayjs(s); if (!d.isValid()) throw new Error(col.label + ' \"' + s + '\" is not a date/time'); return d.toISOString(); }\n    return s;\n  };\n\n  const importCSV = async (file) => {\n    setBusy(true);\n    try {\n      const text = await file.text();\n      const rows = parseCSV(text.replace(/^﻿/, ''));\n      if (rows.length < 2) { message.warning('The CSV has no data rows'); return false; }\n      const header = rows[0].map((x) => x.trim().toLowerCase());\n      const cols = header.map((hd) => CFG.columns.find((c) => !c.readOnly && (c.label.toLowerCase() === hd || c.key.toLowerCase() === hd || c.key.split('.')[0].toLowerCase() === hd)) || null);\n      if (!cols.some(Boolean)) { message.error('No CSV columns match this table. Export a CSV first to see the expected headers.'); return false; }\n      let ok = 0; const errs = [];\n      for (let i = 1; i < rows.length; i++) {\n        try {\n          const values = {};\n          cols.forEach((c, j) => { if (!c) return; const v = toValue(c, rows[i][j]); if (v !== undefined) values[c.rel ? c.key.split('.')[0] : c.key] = v; });\n          await ctx.api.request({ url: CFG.collection + ':create', method: 'post', data: values });\n          ok++;\n        } catch (e) { errs.push('Row ' + (i + 1) + ': ' + (e?.response?.data?.errors?.[0]?.message || e?.message || e)); }\n      }\n      const t = getTable(); if (t?.resource) await t.resource.refresh();\n      refreshCounts(st).catch(() => {});\n      if (errs.length) antd.Modal.warning({ title: 'Imported ' + ok + ' of ' + (rows.length - 1) + ' rows', width: 560, content: h('div', { style: { maxHeight: 300, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 } }, errs.join('\\n')) });\n      else message.success('Imported ' + ok + ' rows');\n    } catch (e) { message.error('Import failed: ' + (e?.message || e)); } finally { setBusy(false); }\n    return false;\n  };\n\n  const tile = (label, value, color, active, onClick) => h('div', { key: label, onClick, style: { flex: '1 1 100px', minWidth: 96, border: '1px solid ' + (active ? '#94a3b8' : '#e5e7eb'), background: active ? '#f5f5f5' : 'C.card', borderRadius: 8, padding: '10px 14px', cursor: onClick ? 'pointer' : 'default' } },\n    h('div', { style: { fontSize: 12, color: '#6b7280' } }, label),\n    h('div', { style: { fontSize: 20, fontWeight: 600, color: color || '#111827', marginTop: 2 } }, value ?? '–'));\n\n  // BW-METRIC-CARDS v1 – the cards are keyboard-accessible toggle buttons that work as quick filters:\n  // click a card to filter, click it again (or Total, or \"Clear metric filter\") to clear; another card replaces it.\n  const KPI_CSS = '.bw-kpis{display:grid;grid-template-columns:repeat(var(--bw-cols,4),minmax(0,1fr));gap:10px}'\n    + '.bw-kpi{all:unset;box-sizing:border-box;display:block;min-width:0;min-height:64px;cursor:pointer;border:1px solid #e5e7eb;border-radius:10px;padding:10px 14px;background:isDarkMode?transparent:#fff;box-shadow:0 1px 2px rgba(0,0,0,.03);transition:border-color .15s,box-shadow .15s,background .15s}'\n    + '.bw-kpi:hover{border-color:#cbb5a6}.bw-kpi:focus-visible{outline:2px solid #9a5b3f;outline-offset:2px}'\n    + '.bw-kpi[aria-pressed=\"true\"]{border-color:#9a5b3f;background:#fbf4ee;box-shadow:0 0 0 1px #9a5b3f inset}'\n    + '.bw-kpi-label{display:block;color:#6b7280;font-size:12px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'\n    + '.bw-kpi-value{display:block;font-size:22px;line-height:1.25;font-weight:700}'\n    + '.bw-kpi-head{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:24px;margin-bottom:6px;font-size:12px;color:#6b7280}'\n    + '.bw-kpi-clear{all:unset;cursor:pointer;color:#9a5b3f;font-size:12px;border-radius:4px;padding:0 2px}.bw-kpi-clear:hover{text-decoration:underline}.bw-kpi-clear:focus-visible{outline:2px solid #9a5b3f;outline-offset:2px}'\n    + '@media (max-width:1023px){.bw-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}'\n    + '@media (max-width:767px){.bw-kpis{gap:8px}.bw-kpi{min-height:56px;padding:8px 10px;border-radius:8px}.bw-kpi-label{font-size:11px}.bw-kpi-value{font-size:18px}}'\n    // BW-METRIC-CARDS v1.2: also size by the space actually available (e.g. the mobile preview frame on a desktop screen).\n    + ':has(> .bw-kpis){container-type:inline-size}@container (max-width:600px){.bw-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.bw-kpi{min-height:56px;padding:8px 10px;border-radius:8px}.bw-kpi-label{font-size:11px}.bw-kpi-value{font-size:18px}}';\n  const KPI_SELECTS = [...new Set((CFG.kpis || []).map((k) => k.select))];\n  const kpiClear = { sel: Object.fromEntries(KPI_SELECTS.map((s) => [s, undefined])) };\n  const kpiDefs = [\n    ...(CFG.kpis || []).map((k) => ({ id: k.select + ':' + k.value, label: k.label, value: counts[k.label], color: k.color, on: st.sel[k.select] === k.value, patch: { ...kpiClear, sel: { ...kpiClear.sel, [k.select]: k.value } } })),\n  ];\n  const kpiOn = kpiDefs.filter((d) => d.on);\n  kpiDefs.unshift({ id: '__total', label: 'Total', value: counts.__view, color: null, on: !kpiOn.length, total: true });\n  const kpiCard = (d) => {\n    const shown = d.value === undefined || d.value === null ? '…' : d.value;\n    const interactive = kpiDefs.length > 1;\n    const title = d.total ? 'Show all (clear the card filter)' : (d.on ? 'Showing ' + d.label + ' – click again to show all' : 'Show only ' + d.label);\n    return h(interactive ? 'button' : 'div', { key: d.id, type: interactive ? 'button' : undefined, className: 'bw-kpi', 'aria-pressed': interactive ? (d.on ? 'true' : 'false') : undefined, title: interactive ? title : undefined, style: interactive ? undefined : { cursor: 'default' },\n      onClick: interactive ? () => update(d.total || d.on ? kpiClear : d.patch) : undefined },\n      h('span', { className: 'bw-kpi-label' }, d.label),\n      h('span', { className: 'bw-kpi-value', style: { color: d.color || '#111827' } }, shown));\n  };\n  const kpiRow = h('div', { key: 'kpis', style: { paddingBottom: 14, borderBottom: '1px solid #f0f0f0', marginBottom: 14 } },\n    h('style', null, KPI_CSS),\n    kpiDefs.length > 1 ? h('div', { className: 'bw-kpi-head' },\n      h('span', { 'aria-live': 'polite' }, kpiOn.length ? 'Showing: ' + kpiOn.map((d) => d.label).join(' + ') : 'Overview'),\n      kpiOn.length ? h('button', { type: 'button', className: 'bw-kpi-clear', onClick: () => update(kpiClear) }, 'Clear metric filter') : null) : null,\n    h('div', { className: 'bw-kpis', role: 'group', 'aria-label': 'Quick filters', style: { '--bw-cols': kpiDefs.length >= 3 ? kpiDefs.length : 4 } }, kpiDefs.map(kpiCard)));\n\n  const filters = h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },\n    CFG.search && h(Input, { key: 'q', allowClear: true, placeholder: CFG.search.placeholder || 'Search', value: st.q, onChange: (e) => update({ q: e.target.value }, true), style: { flex: '2 1 240px', minWidth: 200 }, prefix: h('span', { style: { color: '#9ca3af' } }, '⌕') }),\n    ...(CFG.selects || []).map((s) => h(Select, { key: s.field, allowClear: true, showSearch: true, optionFilterProp: 'label', placeholder: s.placeholder, value: st.sel[s.field], options: selOptions(s), onChange: (v) => update({ sel: { [s.field]: v } }), style: { flex: '1 1 170px', minWidth: 150 } })),\n    CFG.dateRange && h('span', { key: 'dr', style: { display: 'inline-flex', alignItems: 'center', gap: 6, flex: '1 1 300px' } },\n      h('span', { style: { fontSize: 12, color: '#6b7280', whiteSpace: 'nowrap' } }, CFG.dateRange.label),\n      h(DatePicker.RangePicker, { value: st.range, onChange: (v) => update({ range: v }), style: { flex: 1 } })),\n    h(Space, { key: 'btns', wrap: true, style: { marginLeft: 'auto' } },\n      h(Button, { onClick: clearAll }, 'Clear'),\n      CAN_IMPORT ? h(Upload, { accept: '.csv,text/csv', showUploadList: false, beforeUpload: importCSV }, h(Tooltip, { title: 'Headers must match the exported CSV' }, h(Button, { loading: busy }, 'Import CSV'))) : null,\n      h(Button, { onClick: exportCSV, loading: busy }, 'Export CSV')));\n  \n  return h('div', { style: { background: isDarkMode ? 'transparent' : '#fff', border: '1px solid #f0f0f0', borderRadius: 8, padding: 16 } }, kpiRow, filters, h('a', { ref: dlRef, style: { display: 'none' } }));\n}\nconst CRM_MOBILE_CSS = \"\\n/* crm-mobile-css v1 — phones & tablets only; desktop (>1024px) untouched */\\n@media (max-width: 1024px) {\\n  .ant-drawer-left .ant-drawer-content-wrapper { width: min(300px, 85vw) !important; }\\n  .ant-drawer-left .ant-layout-sider, .ant-drawer-left .ant-layout-sider-children { width: 100% !important; max-width: none !important; min-width: 0 !important; flex: 1 1 auto !important; }\\n  .ant-drawer-left .ant-menu-title-content, .ant-drawer-left .ant-pro-base-menu-inline-item-title { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.3; }\\n  .ant-drawer-left .ant-menu-item { height: auto !important; min-height: 44px; padding-top: 8px !important; padding-bottom: 8px !important; }\\n  .rbc-calendar { overflow-x: auto; -webkit-overflow-scrolling: touch; }\\n  .rbc-time-view, .rbc-month-view, .rbc-agenda-view { min-width: 680px; }\\n  .ant-table-content, .ant-table-body { -webkit-overflow-scrolling: touch; }\\n  .ant-modal { max-width: calc(100vw - 16px) !important; }\\n  .ant-modal-body { max-height: calc(100vh - 180px); overflow-y: auto; }\\n  .ant-drawer-content-wrapper { max-width: 100vw !important; }\\n  .ant-drawer-body { overflow-y: auto; -webkit-overflow-scrolling: touch; }\\n}\\n@media (max-width: 767px) {\\n  html, body, .nb-subpages-slot-without-header-and-side > div > div { overflow-x: hidden !important; }\\n  .ant-table-thead > tr > th, .ant-table-tbody > tr > td { padding: 8px 8px !important; }\\n  .ant-table-tbody > tr > td a, .ant-table-tbody > tr > td .ant-btn-link { display: inline-block; padding: 6px 2px; }\\n  .ant-btn:not(.ant-btn-sm):not(.ant-btn-link):not(.ant-btn-text) { min-height: 40px; }\\n  .ant-btn-icon-only:not(.ant-btn-sm) { min-width: 40px; }\\n  .ant-input, .ant-input-affix-wrapper, .ant-picker:not(.ant-picker-range), .ant-input-number { min-height: 40px; }\\n  .ant-select-single:not(.ant-select-sm) { height: auto !important; min-height: 40px; }\\n  .ant-select-single:not(.ant-select-sm) .ant-select-selector { min-height: 40px !important; height: auto !important; align-items: center; }\\n  .ant-input-affix-wrapper .ant-input, .ant-picker .ant-picker-input input { min-height: 0 !important; }\\n  .ant-select-multiple .ant-select-selector { min-height: 40px; }\\n  input, textarea, select, .ant-select-selection-search-input { font-size: 16px !important; }\\n  .ant-picker-range { width: 100%; min-width: 0; min-height: 40px; }\\n  .ant-picker-dropdown .ant-picker-panels { flex-direction: column !important; }\\n  .ant-picker-dropdown { max-width: calc(100vw - 8px); }\\n  .ant-picker-dropdown .ant-picker-panel-container { overflow: auto; max-height: 80vh; }\\n  .ant-form-item-label > label { white-space: normal; height: auto; }\\n  .ant-form-item-explain, .ant-form-item-extra { overflow-wrap: anywhere; }\\n  .ant-form-item-control-input-content, .ant-descriptions-item-content { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }\\n  .ant-card-head-title { white-space: normal; }\\n  .rbc-event-label, .rbc-event-content { font-size: 11px; }\\n  .rbc-toolbar { flex-wrap: wrap; gap: 6px; }\\n  .ant-tabs-nav { margin-bottom: 8px !important; }\\n  .ant-space-horizontal.ant-space-align-center, .ant-pro-page-container-extra { flex-wrap: wrap; }\\n}\\n\";\nctx.render(h(React.Fragment, null, h('style', { id: 'crm-mobile-css' }, CRM_MOBILE_CSS), h(Toolbar)));\n"
+     },
+     "showBlockCard": {
+      "showBlockCard": false
+     }
+    }
+   },
+   "parent": "bjgg08ma2x7",
+   "sortIndex": 2,
+   "flowRegistry": {},
+   "uid": "20q7gmmk6p5",
+   "popup": {
+    "mode": "local"
+   }
+  },
+  {
+   "parentId": "bjgg08ma2x7",
+   "subKey": "items",
+   "subType": "array",
+   "use": "JSBlockModel",
+   "props": {},
+   "decoratorProps": {},
+   "stepParams": {
+    "jsSettings": {
+     "runJs": {
+      "version": "v2",
+      "code": "// BW-TABLE-CONTROLS v3 – rows per page (10/25/50/100, default 10), page info and a Columns menu\n// for the native table in the same grid. Paging, filtering and sorting stay server-side in NocoBase;\n// this block only extends the table's own pagination props and column list.\n// Preferences (page size, hidden columns) are remembered per browser in localStorage.\nconst CFG = {\"essential\":[\"customer.firstName\",\"amount\"],\"essentialLabel\":\"Customer & amount (always)\"};\nconst React = (ctx.libs && ctx.libs.React) || ctx.React;\nconst antd = (ctx.libs && ctx.libs.antd) || ctx.antd;\nconst ReactDOM = (ctx.libs && ctx.libs.ReactDOM) || ctx.ReactDOM;\nconst { Button, Checkbox, Dropdown, ConfigProvider } = antd;\nconst { useEffect, useState, useRef } = React;\nconst h = React.createElement;\nconst PAGE_SIZES = [10, 25, 50, 100];\nconst ESSENTIAL = new Set(CFG.essential || []);\n\nconst findTable = () => {\n  const items = (ctx.model && ctx.model.parent && ctx.model.parent.subModels && ctx.model.parent.subModels.items) || [];\n  return items.find((m) => m !== ctx.model && m.resource && typeof m.getColumns === 'function' && typeof m.pagination === 'function') || null;\n};\nconst fieldOf = (col) => (col.getStepParams && (col.getStepParams('fieldSettings', 'init') || {}).fieldPath) || (col.props && col.props.dataIndex) || col.uid;\nconst titleOf = (col) => {\n  const t = (col.props && col.props.title) || (col.getStepParams && ((col.getStepParams('tableColumnSettings', 'title') || {}).title)) || fieldOf(col);\n  return String(t).replace(/^\\{\\{\\s*t\\(\\s*[\"'](.*)[\"']\\s*\\)\\s*\\}\\}$/, '$1');\n};\nconst keyFor = (t) => 'bw.table.' + t.uid + '.v1';\nconst readPrefs = (t) => {\n  try {\n    const p = JSON.parse(window.localStorage.getItem(keyFor(t)) || '{}');\n    return {\n      pageSize: PAGE_SIZES.includes(p.pageSize) ? p.pageSize : 10,\n      hidden: Array.isArray(p.hidden) ? p.hidden.filter((k) => !ESSENTIAL.has(k)) : (CFG.defaultHidden || []),\n    };\n  } catch (e) { return { pageSize: 10, hidden: CFG.defaultHidden || [] }; }\n};\nconst writePrefs = (t, patch) => { try { window.localStorage.setItem(keyFor(t), JSON.stringify({ ...readPrefs(t), ...patch })); } catch (e) { /* storage blocked */ } };\n\nconst applyHidden = (t, hidden) => {\n  const set = new Set(hidden);\n  t.mapSubModels('columns', (col) => {\n    const f = fieldOf(col);\n    if (set.has(f) && !ESSENTIAL.has(f)) col.getColumnProps = () => null; // NocoBase drops null columns\n    else if (Object.prototype.hasOwnProperty.call(col, 'getColumnProps')) delete col.getColumnProps;\n  });\n  if (t.columns) t.columns.value = t.getColumns(); // observable: table re-renders without re-running its settings\n};\n\nconst install = (t) => {\n  if (t.__bwControls) return;\n  t.__bwControls = true;\n  const proto = Object.getPrototypeOf(t);\n  t.pagination = function () {\n    const p = proto.pagination.call(this);\n    if (!p || p.simple) return p;\n    return {\n      ...p,\n      showSizeChanger: true,\n      pageSizeOptions: PAGE_SIZES.map(String),\n      locale: { items_per_page: '/ page' },\n      onShowSizeChange: (current, size) => { if (PAGE_SIZES.includes(Number(size))) writePrefs(this, { pageSize: Number(size) }); },\n      showTotal: (total, range) => {\n        const size = this.resource.getPageSize() || 10;\n        return range[0] + '–' + range[1] + ' of ' + total + ' · Page ' + (this.resource.getPage() || 1) + ' of ' + Math.max(1, Math.ceil(total / size));\n      },\n    };\n  };\n  // NocoBase re-applies the block default (10) when its settings flow re-runs; keep the user's saved size instead.\n  const r = t.resource;\n  // BW-SORT-TIEBREAK: add \"id\" after the chosen sort so rows with equal values keep a stable order across pages.\n  if (typeof r.setSort === 'function' && !r.__bwTieBreak) {\n    r.__bwTieBreak = true;\n    const origSort = r.setSort.bind(r);\n    // A third click on a sorted header should return to the table's default order (NocoBase re-sends the last sort).\n    let resetAt = 0;\n    document.addEventListener('click', (e) => {\n      const th = e.target && e.target.closest && e.target.closest('th.ant-table-column-has-sorters');\n      if (th && th.closest('[data-uid=\"' + t.uid + '\"]') && th.getAttribute('aria-sort') === 'descending') resetAt = Date.now();\n    }, true);\n    const defaultSort = () => { const d = (t.getStepParams && t.getStepParams('tableSettings', 'defaultSorting')) || {}; return (d.sort || []).filter((x) => x && x.field).map((x) => (x.direction === 'desc' ? '-' : '') + x.field); };\n    r.setSort = (s) => {\n      if (resetAt && Date.now() - resetAt < 1500 && !r.__bwSort) { resetAt = 0; s = defaultSort(); }\n      const a = Array.isArray(s) ? s.filter(Boolean) : (s ? [s] : []);\n      return origSort(a.length && !a.some((x) => x === 'id' || x === '-id') ? [...a, 'id'] : s);\n    };\n  }\n  const origSize = r.setPageSize.bind(r);\n  r.setPageSize = (n) => { const want = readPrefs(t).pageSize; return origSize(Number(n) === 10 && want !== 10 ? want : n); };\n};\n\nconst MOBILE_CSS = '@media (max-width: 575px) { .ant-table-pagination.ant-pagination { flex-wrap: wrap; row-gap: 8px; justify-content: center !important; } .ant-table-pagination .ant-pagination-total-text { display: block !important; flex: 1 0 100%; text-align: center; margin: 0 !important; } .ant-table-pagination .ant-pagination-options { display: inline-block !important; } .bw-cols-slot .bw-cols-label { display: none; } }';\n\nfunction TableControls() {\n  const [table, setTable] = useState(null);\n  const [options, setOptions] = useState([]);\n  const [hidden, setHidden] = useState([]);\n\n  useEffect(() => {\n    let tries = 0;\n    let timer = null;\n    function attach() {\n      const t = findTable();\n      if (!t) { if (tries++ < 100) timer = setTimeout(attach, 100); return; }\n      install(t);\n      const opts = [];\n      t.mapSubModels('columns', (col) => { const f = fieldOf(col); if (col.use !== 'TableActionsColumnModel' && f && !ESSENTIAL.has(f)) opts.push({ key: f, label: titleOf(col) }); });\n      const prefs = readPrefs(t);\n      setOptions(opts);\n      setHidden(prefs.hidden);\n      applyHidden(t, prefs.hidden);\n      setTable(t);\n      setTimeout(() => {\n        if (t.resource.getPageSize() !== prefs.pageSize) { t.resource.setPageSize(prefs.pageSize); t.resource.setPage(1); t.resource.refresh().catch(() => {}); }\n      }, 0);\n    }\n    attach();\n    return () => clearTimeout(timer);\n  }, []);\n\n  const toggle = (key, visible) => {\n    if (!table) return;\n    const next = visible ? hidden.filter((k) => k !== key) : [...new Set([...hidden, key])];\n    setHidden(next);\n    writePrefs(table, { hidden: next });\n    applyHidden(table, next);\n  };\n  const essentialLabel = CFG.essentialLabel || 'Key columns (always)';\n  const shown = options.filter((o) => !hidden.includes(o.key)).length;\n\n  // Put the Columns button in the table's own action bar (before Refresh / Add), and hide this block's empty row.\n  const canRootAvail = !!(ReactDOM && typeof ReactDOM.createRoot === 'function');\n  const slotRef = useRef(null);\n  const [slotReady, setSlotReady] = useState(false);\n  useEffect(() => {\n    if (!table) return undefined;\n    if (!slotRef.current) { slotRef.current = document.createElement('div'); slotRef.current.className = 'bw-cols-slot'; slotRef.current.style.display = 'inline-flex'; }\n    // BW-COLS-SINGLE: the UI editor can re-run this block without unmounting the old copy, which left two Columns\n    // buttons. The newest copy owns the table's slot; older copies remove themselves.\n    const myId = Math.random().toString(36).slice(2);\n    const owners = (window.__bwColsOwner = window.__bwColsOwner || {});\n    owners[table.uid] = myId;\n    slotRef.current.setAttribute('data-bw-cols-for', table.uid);\n    const place = () => {\n      if (owners[table.uid] !== myId) { clearInterval(timer); if (slotRef.current) slotRef.current.remove(); return; }\n      document.querySelectorAll('.bw-cols-slot[data-bw-cols-for=\"' + table.uid + '\"]').forEach((el) => { if (el !== slotRef.current) el.remove(); });\n      const card = document.querySelector('[data-uid=\"' + table.uid + '\"]');\n      const body = card && card.querySelector('.ant-card-body');\n      const bar = body && body.firstElementChild;\n      const groups = bar ? [...bar.children].filter((el) => el.classList && el.classList.contains('ant-space')) : [];\n      const right = groups[groups.length - 1];\n      if (right && slotRef.current.parentElement !== right) right.insertBefore(slotRef.current, right.firstChild);\n      const self = document.getElementById('model-' + ctx.model.uid);\n      const row = self && self.closest('.ant-row');\n      if (canRootAvail && row && row.querySelectorAll('[id^=\"model-\"]').length === 1) row.style.display = 'none';\n      if (!slotReady && slotRef.current.isConnected) setSlotReady(true);\n    };\n    place();\n    const timer = setInterval(place, 800);\n    return () => { clearInterval(timer); if (owners[table.uid] === myId) delete owners[table.uid]; if (slotRef.current) slotRef.current.remove(); };\n  }, [table]);\n\n  const menu = h(Dropdown, {\n    trigger: ['click'],\n    disabled: !table,\n    dropdownRender: () => h('div', { style: { background: '#fff', borderRadius: 8, boxShadow: '0 6px 16px rgba(0,0,0,.12)', padding: '10px 14px', minWidth: 210, maxHeight: 360, overflowY: 'auto' } },\n      h('div', { style: { fontSize: 12, color: '#6b7280', marginBottom: 8 } }, 'Show columns'),\n      h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },\n        h(Checkbox, { checked: true, disabled: true }, essentialLabel),\n        ...options.map((o) => h(Checkbox, { key: o.key, checked: !hidden.includes(o.key), onChange: (e) => toggle(o.key, e.target.checked) }, o.label)))),\n  }, h(Button, { 'aria-label': 'Choose visible columns', title: 'Columns' }, h('span', null, '▦'), h('span', { className: 'bw-cols-label' }, ' Columns' + (options.length ? ' (' + shown + '/' + options.length + ')' : ''))));\n\n  // Render the menu into the table's action bar as its own small React root, using the app's theme tokens.\n  const { token } = antd.theme.useToken();\n  const rootRef = useRef(null);\n  const canRoot = ReactDOM && typeof ReactDOM.createRoot === 'function';\n  useEffect(() => {\n    if (!canRoot || !slotReady || rootRef.current) return undefined;\n    rootRef.current = ReactDOM.createRoot(slotRef.current);\n    return () => { const r = rootRef.current; rootRef.current = null; setTimeout(() => r && r.unmount(), 0); };\n  }, [slotReady]);\n  useEffect(() => {\n    if (!rootRef.current) return;\n    const theme = { token: { colorPrimary: token.colorPrimary, colorText: token.colorText, colorBorder: token.colorBorder, borderRadius: token.borderRadius, fontFamily: token.fontFamily, fontSize: token.fontSize, controlHeight: token.controlHeight } };\n    rootRef.current.render(h(ConfigProvider, { theme }, menu));\n  });\n  return h('div', null,\n    h('style', null, MOBILE_CSS),\n    canRoot ? null : h('div', { style: { display: 'flex', justifyContent: 'flex-end' } }, menu));\n}\n\nctx.render(h(TableControls));\n"
+     },
+     "showBlockCard": {
+      "showBlockCard": false
+     }
+    }
+   },
+   "parent": "bjgg08ma2x7",
+   "uid": "hedg8vehjhf",
+   "sortIndex": 3,
+   "popup": {
+    "mode": "local"
+   }
+  },
+  {
+   "parentId": "bjgg08ma2x7",
+   "subKey": "items",
+   "subType": "array",
+   "use": "TableBlockModel",
+   "props": {
+    "editable": false,
+    "enableRowSelection": true,
+    "showIndex": true,
+    "globalSort": [
+     "-createdAt"
+    ],
+    "treeTable": false,
+    "defaultExpandAllRows": false,
+    "size": "middle",
+    "dragSort": false,
+    "dragSortBy": null
+   },
+   "decoratorProps": {},
+   "stepParams": {
+    "resourceSettings": {
+     "init": {
+      "dataSourceKey": "main",
+      "collectionName": "payments"
+     }
+    },
+    "tableSettings": {
+     "defaultSorting": {
+      "sort": [
+       {
+        "field": "paymentDate",
+        "direction": "desc"
+       }
+      ]
+     },
+     "pageSize": {
+      "pageSize": 10
+     }
+    }
+   },
+   "parent": "bjgg08ma2x7",
+   "sortIndex": 1,
+   "flowRegistry": {},
+   "uid": "kcuthktxan6",
+   "subModels": {
+    "columns": [
+     {
+      "use": "TableActionsColumnModel",
+      "props": {
+       "title": "Actions",
+       "width": 150,
+       "fixed": "none"
+      },
+      "decoratorProps": {},
+      "stepParams": {
+       "tableColumnSettings": {
+        "title": {
+         "title": "{{t(\"Actions\")}}"
+        },
+        "fixed": {
+         "fixed": "left"
+        }
+       }
+      },
+      "flowRegistry": {},
+      "subKey": "columns",
+      "subType": "array",
+      "parent": "kcuthktxan6",
+      "parentId": "kcuthktxan6",
+      "sortIndex": 1,
+      "uid": "jl2kk7uxidx",
+      "subModels": {
+       "actions": [
+        {
+         "parentId": "jl2kk7uxidx",
+         "subKey": "actions",
+         "subType": "array",
+         "use": "ViewActionModel",
+         "props": {
+          "type": "link",
+          "title": "{{t(\"View\")}}",
+          "icon": null
+         },
+         "decoratorProps": {},
+         "stepParams": {
+          "buttonSettings": {
+           "general": {
+            "title": "{{t(\"View\")}}",
+            "icon": null,
+            "type": "link",
+            "iconOnly": false
+           }
+          },
+          "popupSettings": {
+           "openView": {
+            "mode": "drawer",
+            "size": "medium",
+            "pageModelClass": "ChildPageModel",
+            "dataSourceKey": "main",
+            "collectionName": "payments",
+            "title": "Payment details"
+           }
+          }
+         },
+         "flowRegistry": {},
+         "parent": "jl2kk7uxidx",
+         "sortIndex": 1,
+         "uid": "3p7svbalqpu",
+         "popup": {
+          "template": {
+           "uid": "znbss3f9kaq",
+           "mode": "reference"
+          }
+         }
+        },
+        {
+         "parentId": "jl2kk7uxidx",
+         "subKey": "actions",
+         "subType": "array",
+         "use": "EditActionModel",
+         "props": {
+          "title": "{{t(\"Edit\")}}",
+          "icon": null,
+          "type": "link"
+         },
+         "decoratorProps": {},
+         "stepParams": {
+          "buttonSettings": {
+           "general": {
+            "title": "{{t(\"Edit\")}}",
+            "icon": null,
+            "type": "link",
+            "iconOnly": false
+           }
+          },
+          "popupSettings": {
+           "openView": {
+            "mode": "drawer",
+            "size": "medium",
+            "pageModelClass": "ChildPageModel",
+            "dataSourceKey": "main",
+            "collectionName": "payments",
+            "title": "{{t(\"Edit\")}}"
+           }
+          }
+         },
+         "flowRegistry": {},
+         "parent": "jl2kk7uxidx",
+         "sortIndex": 2,
+         "uid": "zv79e5vsijq",
+         "popup": {
+          "template": {
+           "uid": "4tt3riw3nn7",
+           "mode": "reference"
+          }
+         }
+        },
+        {
+         "parentId": "jl2kk7uxidx",
+         "subKey": "actions",
+         "subType": "array",
+         "use": "DeleteActionModel",
+         "props": {
+          "type": "link",
+          "title": "{{t(\"Delete\")}}",
+          "icon": null
+         },
+         "decoratorProps": {},
+         "stepParams": {
+          "buttonSettings": {
+           "general": {
+            "title": "{{t(\"Delete\")}}",
+            "icon": null,
+            "type": "link",
+            "iconOnly": false
+           }
+          },
+          "deleteSettings": {
+           "confirm": {
+            "enable": true,
+            "title": "{{t(\"Delete record\")}}",
+            "content": "{{t(\"Are you sure you want to delete it?\")}}"
+           }
+          }
+         },
+         "flowRegistry": {},
+         "parent": "jl2kk7uxidx",
+         "sortIndex": 3,
+         "uid": "mihowrdc4b1",
+         "popup": {
+          "mode": "local"
+         }
+        }
+       ]
+      },
+      "popup": {
+       "mode": "local"
+      }
+     },
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "columns",
+      "subType": "array",
+      "use": "TableColumnModel",
+      "props": {},
+      "stepParams": {
+       "fieldSettings": {
+        "init": {
+         "dataSourceKey": "main",
+         "collectionName": "payments",
+         "fieldPath": "customer.firstName",
+         "associationPathName": "customer"
+        }
+       }
+      },
+      "parent": "kcuthktxan6",
+      "sortIndex": 2,
+      "uid": "hczpicfib1l",
+      "subModels": {
+       "field": {
+        "use": "DisplayTextFieldModel",
+        "props": {
+         "clickToOpen": true
+        },
+        "stepParams": {
+         "fieldSettings": {
+          "init": {
+           "dataSourceKey": "main",
+           "collectionName": "payments",
+           "fieldPath": "customer.firstName",
+           "associationPathName": "customer"
+          }
+         },
+         "displayFieldSettings": {
+          "clickToOpen": {
+           "clickToOpen": true
+          }
+         },
+         "popupSettings": {
+          "openView": {
+           "dataSourceKey": "main",
+           "collectionName": "customers",
+           "associationName": "payments.customer",
+           "filterByTk": "{{ctx.record.id}}"
+          }
+         }
+        },
+        "subKey": "field",
+        "subType": "object",
+        "parent": "hczpicfib1l",
+        "parentId": "hczpicfib1l",
+        "sortIndex": 1,
+        "uid": "42cynoibdyg",
+        "popup": {
+         "template": {
+          "uid": "gxtgr6356o0",
+          "mode": "reference"
+         }
+        }
+       }
+      },
+      "popup": {
+       "mode": "local"
+      }
+     },
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "columns",
+      "subType": "array",
+      "use": "TableColumnModel",
+      "props": {},
+      "stepParams": {
+       "fieldSettings": {
+        "init": {
+         "dataSourceKey": "main",
+         "collectionName": "payments",
+         "fieldPath": "paymentType"
+        }
+       },
+       "tableColumnSettings": {
+        "sorter": {
+         "sorter": true
+        }
+       }
+      },
+      "parent": "kcuthktxan6",
+      "sortIndex": 3,
+      "uid": "9j4402bx4fz",
+      "subModels": {
+       "field": {
+        "use": "DisplayEnumFieldModel",
+        "props": {},
+        "stepParams": {
+         "fieldSettings": {
+          "init": {
+           "dataSourceKey": "main",
+           "collectionName": "payments",
+           "fieldPath": "paymentType"
+          }
+         }
+        },
+        "subKey": "field",
+        "subType": "object",
+        "parent": "9j4402bx4fz",
+        "parentId": "9j4402bx4fz",
+        "sortIndex": 1,
+        "uid": "3k521bahfqu",
+        "popup": {
+         "mode": "local"
+        }
+       }
+      },
+      "popup": {
+       "mode": "local"
+      }
+     },
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "columns",
+      "subType": "array",
+      "use": "TableColumnModel",
+      "props": {},
+      "stepParams": {
+       "fieldSettings": {
+        "init": {
+         "dataSourceKey": "main",
+         "collectionName": "payments",
+         "fieldPath": "paymentMethod"
+        }
+       },
+       "tableColumnSettings": {
+        "sorter": {
+         "sorter": true
+        }
+       }
+      },
+      "parent": "kcuthktxan6",
+      "sortIndex": 4,
+      "uid": "cx4ntu8wdc7",
+      "subModels": {
+       "field": {
+        "use": "DisplayEnumFieldModel",
+        "props": {},
+        "stepParams": {
+         "fieldSettings": {
+          "init": {
+           "dataSourceKey": "main",
+           "collectionName": "payments",
+           "fieldPath": "paymentMethod"
+          }
+         }
+        },
+        "subKey": "field",
+        "subType": "object",
+        "parent": "cx4ntu8wdc7",
+        "parentId": "cx4ntu8wdc7",
+        "sortIndex": 1,
+        "uid": "46cbnrysnxc",
+        "popup": {
+         "mode": "local"
+        }
+       }
+      },
+      "popup": {
+       "mode": "local"
+      }
+     },
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "columns",
+      "subType": "array",
+      "use": "TableColumnModel",
+      "props": {},
+      "stepParams": {
+       "fieldSettings": {
+        "init": {
+         "dataSourceKey": "main",
+         "collectionName": "payments",
+         "fieldPath": "amount"
+        }
+       },
+       "tableColumnSettings": {
+        "sorter": {
+         "sorter": true
+        }
+       }
+      },
+      "parent": "kcuthktxan6",
+      "sortIndex": 5,
+      "uid": "0zysjdy0g06",
+      "subModels": {
+       "field": {
+        "use": "DisplayNumberFieldModel",
+        "props": {},
+        "stepParams": {
+         "fieldSettings": {
+          "init": {
+           "dataSourceKey": "main",
+           "collectionName": "payments",
+           "fieldPath": "amount"
+          }
+         }
+        },
+        "subKey": "field",
+        "subType": "object",
+        "parent": "0zysjdy0g06",
+        "parentId": "0zysjdy0g06",
+        "sortIndex": 1,
+        "uid": "1qw1ccdobdi",
+        "popup": {
+         "mode": "local"
+        }
+       }
+      },
+      "popup": {
+       "mode": "local"
+      }
+     },
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "columns",
+      "subType": "array",
+      "use": "TableColumnModel",
+      "props": {
+       "title": "Payment Date",
+       "dataIndex": "paymentDate",
+       "showTime": true,
+       "utc": true,
+       "dateFormat": "MMMM Do YYYY",
+       "timeFormat": "HH:mm:ss",
+       "width": 150,
+       "editable": false,
+       "sorter": false,
+       "fixed": "none"
+      },
+      "stepParams": {
+       "fieldSettings": {
+        "init": {
+         "dataSourceKey": "main",
+         "collectionName": "payments",
+         "fieldPath": "paymentDate"
+        }
+       },
+       "tableColumnSettings": {
+        "model": {
+         "use": "DisplayDateTimeFieldModel"
+        },
+        "width": {
+         "width": 200
+        },
+        "sorter": {
+         "sorter": true
+        }
+       }
+      },
+      "parent": "kcuthktxan6",
+      "sortIndex": 6,
+      "flowRegistry": {},
+      "uid": "ay5gakpekom",
+      "subModels": {
+       "field": {
+        "use": "DisplayDateTimeFieldModel",
+        "props": {
+         "displayStyle": "text",
+         "overflowMode": "ellipsis",
+         "clickToOpen": false,
+         "showTime": true,
+         "utc": true,
+         "dateFormat": "MMMM Do YYYY",
+         "timeFormat": "h:mm A",
+         "picker": "date",
+         "format": "MMMM Do YYYY h:mm A"
+        },
+        "stepParams": {
+         "fieldSettings": {
+          "init": {
+           "dataSourceKey": "main",
+           "collectionName": "payments",
+           "fieldPath": "paymentDate"
+          }
+         },
+         "popupSettings": {
+          "openView": {
+           "collectionName": "payments",
+           "dataSourceKey": "main"
+          }
+         },
+         "datetimeSettings": {
+          "dateFormat": {
+           "picker": "date",
+           "dateFormat": "MMMM Do YYYY",
+           "timeFormat": "h:mm A",
+           "showTime": true
+          }
+         }
+        },
+        "subKey": "field",
+        "subType": "object",
+        "parent": "ay5gakpekom",
+        "parentId": "ay5gakpekom",
+        "sortIndex": 1,
+        "flowRegistry": {},
+        "uid": "bp26cr0e1jr",
+        "popup": {
+         "mode": "local"
+        }
+       }
+      },
+      "popup": {
+       "mode": "local"
+      }
+     },
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "columns",
+      "subType": "array",
+      "use": "TableColumnModel",
+      "props": {},
+      "stepParams": {
+       "fieldSettings": {
+        "init": {
+         "dataSourceKey": "main",
+         "collectionName": "payments",
+         "fieldPath": "status"
+        }
+       },
+       "tableColumnSettings": {
+        "sorter": {
+         "sorter": true
+        }
+       }
+      },
+      "parent": "kcuthktxan6",
+      "sortIndex": 7,
+      "uid": "0gchqvwoxps",
+      "subModels": {
+       "field": {
+        "use": "DisplayEnumFieldModel",
+        "props": {},
+        "stepParams": {
+         "fieldSettings": {
+          "init": {
+           "dataSourceKey": "main",
+           "collectionName": "payments",
+           "fieldPath": "status"
+          }
+         }
+        },
+        "subKey": "field",
+        "subType": "object",
+        "parent": "0gchqvwoxps",
+        "parentId": "0gchqvwoxps",
+        "sortIndex": 1,
+        "uid": "6v3kukmhh55",
+        "popup": {
+         "mode": "local"
+        }
+       }
+      },
+      "popup": {
+       "mode": "local"
+      }
+     }
+    ],
+    "actions": [
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "actions",
+      "subType": "array",
+      "use": "FilterActionModel",
+      "props": {
+       "title": "{{t(\"Filter\")}}",
+       "icon": "FilterOutlined",
+       "defaultFilterValue": {
+        "logic": "$and",
+        "items": [
+         {
+          "path": "status",
+          "operator": "$eq"
+         },
+         {
+          "path": "paymentType",
+          "operator": "$eq"
+         },
+         {
+          "path": "paymentMethod",
+          "operator": "$eq"
+         },
+         {
+          "path": "transactionReference",
+          "operator": "$includes"
+         }
+        ]
+       },
+       "filterValue": {
+        "logic": "$and",
+        "items": [
+         {
+          "path": "status",
+          "operator": "$eq"
+         },
+         {
+          "path": "paymentType",
+          "operator": "$eq"
+         },
+         {
+          "path": "paymentMethod",
+          "operator": "$eq"
+         },
+         {
+          "path": "transactionReference",
+          "operator": "$includes"
+         }
+        ]
+       }
+      },
+      "decoratorProps": {},
+      "stepParams": {
+       "buttonSettings": {
+        "general": {
+         "title": "{{t(\"Filter\")}}",
+         "icon": "FilterOutlined"
+        }
+       },
+       "filterSettings": {
+        "defaultFilter": {
+         "defaultFilter": {
+          "logic": "$and",
+          "items": [
+           {
+            "path": "status",
+            "operator": "$eq"
+           },
+           {
+            "path": "paymentType",
+            "operator": "$eq"
+           },
+           {
+            "path": "paymentMethod",
+            "operator": "$eq"
+           },
+           {
+            "path": "transactionReference",
+            "operator": "$includes"
+           }
+          ]
+         }
+        }
+       }
+      },
+      "flowRegistry": {},
+      "parent": "kcuthktxan6",
+      "sortIndex": 1,
+      "uid": "6do1iytcuew",
+      "popup": {
+       "mode": "local"
+      }
+     },
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "actions",
+      "subType": "array",
+      "use": "RefreshActionModel",
+      "props": {
+       "title": "{{t(\"Refresh\")}}",
+       "icon": "ReloadOutlined"
+      },
+      "decoratorProps": {},
+      "stepParams": {
+       "buttonSettings": {
+        "general": {
+         "title": "{{t(\"Refresh\")}}",
+         "icon": "ReloadOutlined"
+        }
+       }
+      },
+      "flowRegistry": {},
+      "parent": "kcuthktxan6",
+      "sortIndex": 2,
+      "uid": "ffe9irmc2pl",
+      "popup": {
+       "mode": "local"
+      }
+     },
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "actions",
+      "subType": "array",
+      "use": "BulkDeleteActionModel",
+      "props": {
+       "title": "",
+       "tooltip": "{{t(\"Delete\")}}",
+       "icon": "DeleteOutlined",
+       "iconOnly": true,
+       "position": "right"
+      },
+      "decoratorProps": {},
+      "stepParams": {
+       "buttonSettings": {
+        "general": {
+         "title": "",
+         "tooltip": "{{t(\"Delete\")}}",
+         "icon": "DeleteOutlined",
+         "iconOnly": true
+        }
+       },
+       "deleteSettings": {
+        "confirm": {
+         "enable": true,
+         "title": "{{t(\"Delete record\")}}",
+         "content": "{{t(\"Are you sure you want to delete it?\")}}"
+        }
+       }
+      },
+      "flowRegistry": {},
+      "parent": "kcuthktxan6",
+      "sortIndex": 3,
+      "uid": "1we8zseeoli",
+      "popup": {
+       "mode": "local"
+      }
+     },
+     {
+      "parentId": "kcuthktxan6",
+      "subKey": "actions",
+      "subType": "array",
+      "use": "AddNewActionModel",
+      "props": {
+       "type": "primary",
+       "title": "Add Payment",
+       "icon": "PlusOutlined"
+      },
+      "decoratorProps": {},
+      "stepParams": {
+       "buttonSettings": {
+        "general": {
+         "title": "Add Transaction",
+         "icon": "PlusOutlined",
+         "type": "primary"
+        }
+       },
+       "popupSettings": {
+        "openView": {
+         "mode": "drawer",
+         "size": "medium",
+         "pageModelClass": "ChildPageModel",
+         "dataSourceKey": "main",
+         "collectionName": "payments",
+         "title": "Create payment"
+        }
+       }
+      },
+      "flowRegistry": {},
+      "parent": "kcuthktxan6",
+      "sortIndex": 4,
+      "uid": "k0essk140c8",
+      "popup": {
+       "template": {
+        "uid": "tv1nmaa8ekr",
+        "mode": "reference"
+       }
+      }
+     }
+    ]
+   },
+   "popup": {
+    "mode": "local"
+   }
+  }
+ ]
+}

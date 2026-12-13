@@ -9,6 +9,9 @@ import sql from 'mssql';
 import { associationFieldGuard } from './association-field-guard';
 import { ensureChangeEventsTable, registerAppointmentChangeAcl, registerAppointmentChangeHooks } from './appointment-changes';
 import { currentRoles, financialGuard, isFinanciallyRestricted } from './financial-guard';
+import { registerPayments } from './payments/resource';
+import { ensurePaymentSchema } from './payments/schema';
+import { PaymentService } from './payments/service';
 import { staffWorkspaceResource } from './staff-workspace';
 
 const appointmentCalendarColor = (status: string, staffId: unknown) => {
@@ -28,6 +31,14 @@ export class PluginCrmServer extends Plugin {
   get attendance(): AttendanceService {
     if (!this.attendanceService) this.attendanceService = new AttendanceService(this.app);
     return this.attendanceService;
+  }
+
+  private paymentService?: PaymentService;
+
+  /** Centralised payment service (payments/service.ts): every payment entry point goes through it. */
+  get payments(): PaymentService {
+    if (!this.paymentService) this.paymentService = new PaymentService(this.app);
+    return this.paymentService;
   }
 
   async afterAdd() {}
@@ -344,6 +355,27 @@ export class PluginCrmServer extends Plugin {
     if (workflow?.registerInstruction) workflow.registerInstruction(ATTENDANCE_SCAN_INSTRUCTION, new AttendanceScanInstruction(workflow, () => this.attendance));
     else this.app.logger.warn('attendance: the Workflow plugin is not enabled; the missed-attendance check is unavailable.');
     this.app.on('beforeStart', () => ensureChangeEventsTable(this.app));
+    // Payments (payments/*): Stripe Checkout, webhook, studio payments, refunds. Other plugins (online booking) use
+    // the same service through app.bwPayments.
+    registerPayments(this.app, () => this.payments);
+    this.app.on('beforeStart', () => ensurePaymentSchema(this.app));
+    Object.defineProperty(this.app, 'bwPayments', { configurable: true, get: () => this.payments });
+    this.app.on('afterStart', () => {
+      const problems = this.payments.publicConfig().problems;
+      if (problems.length) this.app.logger.info(`payments: online payments disabled – ${problems.join(' ')}`);
+      else this.app.logger.info(`payments: Stripe ${this.payments.config.mode} mode ready`);
+      // Releases unpaid holds after their time and re-checks pending refunds (bounded, every minute).
+      const timer = setInterval(() => this.payments.sweep().catch((e: any) => this.app.logger.warn('payments: sweep failed', { error: e?.message })), 60_000);
+      timer.unref?.();
+      this.app.on('beforeStop', () => clearInterval(timer));
+    });
+    // A cancelled appointment: stop its open checkouts; money already paid goes to management review.
+    this.db.on('appointments.afterUpdate', (model: any, options: any) => {
+      if (!model.changed?.('status') || model.get('status') !== 'cancelled') return;
+      const run = () => this.payments.onAppointmentCancelled(model.get('id'), 'appointment cancelled').catch((e: any) => this.app.logger.warn('payments: cancellation follow-up failed', { error: e?.message }));
+      if (options?.transaction?.afterCommit) options.transaction.afterCommit(run);
+      else run();
+    });
     // RBAC: trim related records to the fields the current role may see on their own collection.
     this.app.dataSourceManager.use(associationFieldGuard(this.app), { tag: 'rbac-association-fields', after: 'acl' });
     // RBAC: no revenue or other financial data for Staff/Member, however it is requested (see financial-guard.ts).

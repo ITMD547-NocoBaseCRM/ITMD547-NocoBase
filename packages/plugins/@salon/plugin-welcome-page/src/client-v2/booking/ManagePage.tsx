@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { TOKEN_HEADER, addDaysYmd, createBookingApi, fmtDateLong, fmtTime, fmtYmd, minutes, money, todayIn, zoneLabel } from './api';
+import { TOKEN_HEADER, addDaysYmd, createBookingApi, fmtDateLong, fmtTime, fmtYmd, minutes, money, todayIn, zoneLabel, isStripeCheckoutUrl } from './api';
 import { Calendar, SlotGroups } from './BookingPage';
 import { bookingStyles, dialogStyles } from './styles';
 
@@ -81,6 +81,47 @@ function LookupForm({ call }: { call: ReturnType<typeof createBookingApi> }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** The customer's own payments for this booking (from the server; read only, plus "complete payment" while held). */
+function PaymentBlock({ booking, call, headers }: { booking: any; call: ReturnType<typeof createBookingApi>; headers: Record<string, string> }) {
+  const p = booking.payment;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!p) return null;
+  const awaiting = booking.bookingStatus === 'awaiting_payment';
+  if (!awaiting && p.paidCents === 0 && p.refundedCents === 0) return null;
+  const resume = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await call<{ checkoutUrl: string }>('retryPayment', {}, headers);
+      if (!isStripeCheckoutUrl(r.checkoutUrl)) throw new Error('The payment page could not be opened.');
+      window.location.assign(r.checkoutUrl);
+    } catch (e: any) {
+      setError(e.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="bwb-section">
+      <h2>Payment</h2>
+      {error && <div className="bwb-alert err" role="alert">{error}</div>}
+      {awaiting && (
+        <>
+          <p className="bwb-help">Waiting for your online payment. The appointment is confirmed once it is received.</p>
+          <button type="button" className="bwb-btn" onClick={resume} disabled={busy}>Complete payment</button>
+        </>
+      )}
+      {p.paidCents > 0 && <div className="bwb-sum-row"><span>Paid</span><strong>{money(p.paidCents / 100)}</strong></div>}
+      {p.refundedCents > 0 && <div className="bwb-sum-row"><span>Refunded</span><span>{money(p.refundedCents / 100)}</span></div>}
+      {p.totalKnown && p.outstandingCents > 0 && booking.status !== 'cancelled' && <div className="bwb-sum-row"><span>Remaining (at the salon)</span><span>{money(p.outstandingCents / 100)}</span></div>}
+      {p.payments.filter((x: any) => x.receiptUrl).map((x: any, i: number) => (
+        <a key={i} className="bwb-btn link" href={x.receiptUrl} target="_blank" rel="noopener noreferrer">Receipt ({money(x.amount)})</a>
+      ))}
+      {booking.status === 'cancelled' && p.paidCents > p.refundedCents && <p className="bwb-help">Your appointment is cancelled. Our team reviews refunds for cancelled paid appointments and will contact you.</p>}
+    </div>
   );
 }
 
@@ -228,6 +269,7 @@ export function ManagePage({ apiBase }: { apiBase: string }) {
               <h1 id="bwb-h">Your appointment</h1>
               <p style={{ margin: '0 0 12px' }}>Booking reference<br /><span className="bwb-ref">{booking.reference}</span></p>
               <Details booking={booking} tz={tz} />
+              <PaymentBlock booking={booking} call={call} headers={headers} />
 
               {booking.status === 'cancelled' && (
                 <div className="bwb-section">
