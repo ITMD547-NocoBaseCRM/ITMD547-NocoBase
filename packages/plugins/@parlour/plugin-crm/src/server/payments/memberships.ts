@@ -207,6 +207,11 @@ export class MembershipBilling {
     if (state.status !== 'complete' || !state.subscriptionId) return { recorded: false, reason: 'not_complete' };
     if (state.livemode !== (this.svc.config.mode === 'live')) return { recorded: false, reason: 'environment' };
     const m = await this.ensureMembership(state.subscriptionId);
+    // If Stripe's invoice.paid message was missed, record the first month here (onInvoicePaid records an invoice once).
+    if (m) {
+      const sub = await this.svc.provider().retrieveSubscription(state.subscriptionId);
+      if (sub?.latestInvoiceId) await this.onInvoicePaid(sub.latestInvoiceId).catch(() => undefined);
+    }
     return { recorded: !!m, customerMembershipId: m ? String(m.id) : null };
   }
 

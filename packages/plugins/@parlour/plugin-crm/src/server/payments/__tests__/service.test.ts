@@ -716,6 +716,32 @@ describe('memberships on Stripe Billing', () => {
     expect(req.metadata.convertsMembershipId).toBe('31');
   });
 
+  it('a membership link paid while Stripe messages were missed is picked up by the regular check, with its first month', async () => {
+    const { svc } = makeService();
+    seed();
+    tables.customerMemberships.push({ id: 31, customerId: 7, membershipId: 1, status: 'active', billingMode: null, renewalDate: '2026-12-01', notes: 'Sample' });
+    const link = await svc.memberships.createLink(deskCtx('receptionist'), { customerId: 7, membershipId: 1 });
+    const attempt = tables.paymentAttempts.find((a: any) => String(a.id) === link.attemptId);
+    stripe.subs.sub_1 = { ...sub(link.attemptId), latestInvoiceId: 'in_1' };
+    stripe.sessions[attempt.providerCheckoutId] = { id: attempt.providerCheckoutId, status: 'complete', paymentStatus: 'paid', mode: 'subscription', subscriptionId: 'sub_1', livemode: false, metadata: { attemptId: link.attemptId, purpose: 'membership_signup' } };
+    stripe.invoices.in_1 = { id: 'in_1', status: 'paid', amountPaid: 4900, amountDue: 4900, currency: 'usd', subscriptionId: 'sub_1', paymentIntentId: 'pi_m1', billingReason: 'subscription_create', attemptCount: 1, nextPaymentAttempt: null, periodStart: PERIOD_START, periodEnd: PERIOD_END, livemode: false };
+    await svc.sweep();
+    expect(tables.customerMemberships[0].billingMode).not.toBe('stripe'); // not checked yet: the link is under 2 minutes old
+    attempt.createdAt = new Date(Date.now() - 3 * 60_000);
+    await svc.sweep();
+    expect(tables.customerMemberships).toHaveLength(1);
+    expect(tables.customerMemberships[0]).toMatchObject({ id: 31, billingMode: 'stripe', providerSubscriptionId: 'sub_1' });
+    expect(tables.payments.filter((p: any) => p.paymentType === 'membership')).toHaveLength(1);
+    // the late webhooks change nothing
+    await svc.handleWebhook(event('evt_late1', 'checkout.session.completed', { id: attempt.providerCheckoutId }), 'good');
+    await svc.handleWebhook(event('evt_late2', 'invoice.paid', { id: 'in_1' }), 'good');
+    expect(tables.payments.filter((p: any) => p.paymentType === 'membership')).toHaveLength(1);
+    // checked at most every 5 minutes
+    const calls = stripe.retrieveCheckoutSession.mock.calls.length;
+    await svc.sweep();
+    expect(stripe.retrieveCheckoutSession.mock.calls.length).toBe(calls);
+  });
+
   it('checkout completion creates the membership once; invoice.paid records one payment; same plan switch converts in place', async () => {
     const { svc } = makeService();
     seed();

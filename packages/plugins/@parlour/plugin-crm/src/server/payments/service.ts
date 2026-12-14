@@ -1046,6 +1046,24 @@ export class PaymentService {
           if (failures === 10) await this.notifyFinance(`sync-failed:${a.id}`, 'Payment could not be checked', `Payment attempt #${a.id} (appointment #${a.appointmentId}) could not be checked with Stripe after several tries. Its time slot stays held until it can be verified.`);
         }
       }
+      // Open links that may have been paid while Stripe's webhook was missed (server down, `stripe listen` stopped):
+      // ask Stripe every 5 minutes instead of waiting for the link to expire (24 hours for membership/package links).
+      const unsure = (await this.repo('paymentAttempts').find({
+        filter: { status: { $in: ['created', 'open'] }, providerCheckoutId: { $ne: null }, createdAt: { $lt: new Date(Date.now() - 2 * 60_000) }, expiresAt: { $gte: new Date(Date.now() - 60_000) } },
+        sort: ['createdAt'],
+        limit: 50,
+      })).map(plain).filter((a: any) => !a.checkedAt || new Date(a.checkedAt).getTime() < Date.now() - 5 * 60_000).slice(0, 10);
+      for (const a of unsure) {
+        try {
+          await this.model('paymentAttempts').update({ checkedAt: new Date() }, { where: { id: a.id }, hooks: false });
+          const state = await this.provider()!.retrieveCheckoutSession(a.providerCheckoutId);
+          if (state.status !== 'complete') continue;
+          if (a.purpose === MEMBERSHIP_PURPOSE) await this.memberships.onCheckoutComplete(state);
+          else if (checkoutOutcome({ status: state.status, payment_status: state.paymentStatus }) === 'paid') await this.confirmFromSession(state);
+        } catch (error: any) {
+          this.app.logger.warn('payments: open link check failed', { attemptId: a.id, error: error?.message });
+        }
+      }
       const pending = (await this.repo('paymentRefunds').find({ filter: { status: 'pending', provider: 'stripe', providerRefundId: { $ne: null }, createdAt: { $lt: new Date(Date.now() - 5 * 60_000) } }, limit: 20 })).map(plain);
       for (const r of pending) await this.syncRefund(r.providerRefundId).catch(() => undefined);
       // Stripe fees are often not available yet when a payment is recorded: look again for a week.

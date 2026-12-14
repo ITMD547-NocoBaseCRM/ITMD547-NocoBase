@@ -40,5 +40,7 @@ export default defineCollection({
     { type: 'bigInt', name: 'packagePurchaseId' },
     // Card reader payments (source card_reader): the Stripe Terminal reader the payment was sent to.
     { type: 'string', name: 'providerReaderId' },
+    // When the sweep last asked Stripe about this open link (in case its webhook was missed).
+    { type: 'date', name: 'checkedAt' },
   ],
 });

@@ -35,6 +35,7 @@ export type SubscriptionCheckoutRequest = {
 export type ProviderSubscription = {
   id: string; status: string; cancelAtPeriodEnd: boolean; currentPeriodStart: number | null; currentPeriodEnd: number | null;
   customerId: string | null; endedAt: number | null; priceId: string | null; livemode: boolean; metadata: Record<string, string>;
+  latestInvoiceId?: string | null;
 };
 export type ProviderInvoice = {
   id: string; status: string | null; amountPaid: number; amountDue: number; currency: string | null; subscriptionId: string | null; paymentIntentId: string | null;
@@ -245,6 +246,7 @@ export class StripeProvider implements PaymentProvider {
       currentPeriodEnd: item?.current_period_end ?? s.current_period_end ?? null,
       customerId: typeof s.customer === 'string' ? s.customer : s.customer?.id ?? null, endedAt: s.ended_at ?? null,
       priceId: item?.price?.id ?? null, livemode: !!s.livemode, metadata: s.metadata || {},
+      latestInvoiceId: typeof s.latest_invoice === 'string' ? s.latest_invoice : s.latest_invoice?.id ?? null,
     };
   }
 
