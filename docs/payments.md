@@ -474,7 +474,7 @@ All online appointment payment flows have now been executed live in Stripe test 
 ### Payout reconciliation (December 12, 2026)
 
 - Server tests (container copy, vitest): 89/89, including `payouts.test.ts` (line kinds, totals, unmatched count) and 3 payout cases in `service.test.ts` (a paid payout stored from its event with payment, refund, dispute, fee and an unknown charge matched or flagged; a payment recorded later matched on the next sync without duplicate lines; failed payout notice; roles). Panel tests: `payments-management` 18/18.
-- Live: the server created `paymentPayouts` and `paymentPayoutLines`; Sync with Stripe reached Stripe and found no payouts in the test account for the last 90 days (the sandbox had not paid out yet; the owner added a test bank account on Dec 13, so automatic test payouts start on Stripe's schedule); the Payments page shows the empty payouts section. Matching against real payout lines is not run live yet.
+- Live: the server created `paymentPayouts` and `paymentPayoutLines`. After the owner added a test bank account (Dec 13), Stripe's first test payout `po_1UnSxS…` ($163.79, arrival Dec 17, paid) synced on Dec 17: itemized, 6 lines, **all matched**, lines add up to the payout (balanced). Payments $207.00 (4 lines), refund −$10.00, lost dispute −$11.00, Stripe fees $22.21 (card fees $6.21 + dispute fee $15.00).
 - Live (disputes, continued): the disputed $11.00 payment shows "Disputed: Needs response" with no Refund button and `paymentAdmin:refund` answers 409 `disputed`. Lost dispute (owner accepted the test dispute in Stripe at 10:29 p.m.): the dispute is `lost` with fee $15.00 and closedAt set; one payments row was written (status refunded, type dispute, −$11.00, processingFee $15.00, refundOfPaymentId = the disputed payment); the original $11.00 payment is unchanged; the appointment shows $11.00 owed again; the revenue breakdown for Dec 12 shows $11.00 received and $11.00 returned under Services and deposits, fees $15.62 (card fee $0.62 + dispute fee $15.00), net after fees −$15.62.
 
 ### Card readers (December 13, 2026)
@@ -485,6 +485,12 @@ All online appointment payment flows have now been executed live in Stripe test 
 - Live results on Pay Test's appointments: approved card for the $10.00 balance, recorded once (card, Stripe, receipt URL), balance $0.00; a $5.00 charge declined on the reader ("Your card was declined.", nothing recorded); a $5.00 charge cancelled while waiting (nothing recorded). Staff 403 on `cardReaders:list`; Receptionist 200 on `list`, 403 on `setup`.
 - After the card fix: a $1.00 approved reader charge on Pay Test's other appointment shows Visa 4242, Stripe fee $0.08 and the receipt. The earlier $10.00 reader payment (recorded before the fix) keeps its fee and receipt but no card brand.
 - Note for testing: signing in as another user through the same browser (e.g. `auth:signIn` for the test accounts) rebinds the browser's Clerk session and signs the admin out; test other roles in a separate browser profile.
+
+### Membership switch and missed webhooks (December 13–17, 2026)
+
+- Manual → automatic: Tasha Greene's manual Silver Glow membership (paid through Dec 1) got a sign-up link; the owner paid it with 4242. `stripe listen` was not forwarding, so no webhook arrived; the server was also down (restart failure).
+- Found and fixed: open links were only checked with Stripe when they expired (24 hours for membership and package links). The sweep now asks Stripe about open links every 5 minutes (after 2 minutes) and, for a membership sign-up, also records the paid first invoice (`e8e7884`; test in `service.test.ts`).
+- Result after the server came back (8:47 p.m.): at 8:48 p.m. the sweep converted the existing membership in place (no duplicate): billing Stripe, status active, subscription set, next charge Jan 13, 2027; one $49.00 membership payment recorded with Visa 4242, Stripe fee $1.72 and the receipt.
 
 ## 9. Not built yet (next phases)
 
