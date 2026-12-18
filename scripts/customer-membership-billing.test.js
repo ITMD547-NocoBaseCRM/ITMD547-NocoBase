@@ -90,6 +90,22 @@ test('an automatic membership shows its next charge and can be cancelled at the 
   assert.deepEqual(requests.find((r) => r.url === 'membershipBilling:cancel').data, { customerMembershipId: '30' });
 });
 
+test('a Stripe member gets a customer portal link (ids only) shown once with Copy; manual members have none', async () => {
+  const url = 'http://localhost:13000/api/membership/portal?token=abcdefghijklmnopqrstuvwxyz012345';
+  const summary = { ...BASE, memberships: [
+    { id: '30', plan: 'Silver Glow', status: 'active', billing: 'stripe', startDate: '2026-12-11', renewalDate: '2027-01-17', endDate: null, cancelAtPeriodEnd: false, paymentProblem: false },
+    { id: '31', plan: 'Old', status: 'active', billing: 'manual', startDate: '2026-01-01', renewalDate: '2027-01-01', endDate: null, cancelAtPeriodEnd: false, paymentProblem: false },
+  ] };
+  const { requests } = await mount({ summary, onAction: (c) => (c.url === 'membershipBilling:portalLink' ? { url, expiresAt: '2026-12-24T18:00:00Z' } : {}) });
+  assert.equal(screen.getAllByRole('button', { name: 'Portal link' }).length, 1);
+  fireEvent.click(screen.getByRole('button', { name: 'Portal link' }));
+  await settle(60);
+  assert.deepEqual(requests.find((r) => r.url === 'membershipBilling:portalLink').data, { customerMembershipId: '30' });
+  assert.ok(screen.getByText(/update their card, download receipts, cancel at the end of the paid month or switch plans/));
+  assert.ok(screen.getAllByRole('textbox').some((t) => t.value === url));
+  assert.ok(screen.getByRole('button', { name: 'Copy link' }));
+});
+
 test('a pending cancellation can be undone; a failed payment is explained', async () => {
   const summary = { ...BASE, memberships: [{ id: '30', plan: 'Silver Glow', status: 'paused', billing: 'stripe', startDate: '2026-12-11', renewalDate: '2027-01-11', endDate: null, cancelAtPeriodEnd: true, paymentProblem: true }] };
   const { requests } = await mount({ summary });

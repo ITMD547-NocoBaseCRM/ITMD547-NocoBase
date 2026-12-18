@@ -132,6 +132,9 @@ export interface PaymentProvider {
   cancelReaderAction(readerId: string): Promise<ProviderReader>;
   /** Test mode only: present a test card on a simulated reader. */
   simulateCardTap(readerId: string, decline: boolean): Promise<ProviderReader>;
+  // Customer portal (Stripe Billing portal)
+  ensurePortalConfiguration(input: { key: string; headline: string; plans: Array<{ productId: string; priceId: string }> }): Promise<string>;
+  createPortalSession(input: { customerId: string; configurationId: string; returnUrl: string }): Promise<string>;
 }
 
 let sdk: any | undefined;
@@ -384,6 +387,46 @@ export class StripeProvider implements PaymentProvider {
     if (this.config.mode === 'live') throw new Error('Simulated card taps are only for test mode.');
     const params = decline ? { type: 'card_present', card_present: { number: '4000000000000002' } } : { type: 'card_present' };
     return mapReader(await this.client.testHelpers.terminal.readers.presentPaymentMethod(readerId, params));
+  }
+
+  /**
+   * The CRM's own portal configuration (found by metadata, updated when the plans change): update card, invoice
+   * history, cancel at the end of the period without proration, switch between the membership plans (prorated on the
+   * next bill). Customer details are not editable there.
+   */
+  async ensurePortalConfiguration(input: { key: string; headline: string; plans: Array<{ productId: string; priceId: string }> }) {
+    const byProduct = new Map<string, string[]>();
+    for (const p of input.plans) byProduct.set(p.productId, [...(byProduct.get(p.productId) || []), p.priceId]);
+    const products = Array.from(byProduct, ([product, prices]) => ({ product, prices }));
+    const sig = JSON.stringify(products).slice(0, 480);
+    const features: any = {
+      payment_method_update: { enabled: true },
+      invoice_history: { enabled: true },
+      customer_update: { enabled: false },
+      subscription_cancel: { enabled: true, mode: 'at_period_end', proration_behavior: 'none' },
+      subscription_update: products.length > 1
+        ? { enabled: true, default_allowed_updates: ['price'], products, proration_behavior: 'create_prorations' }
+        : { enabled: false },
+    };
+    let found: any = null;
+    for await (const c of this.client.billingPortal.configurations.list({ active: true, limit: 100 })) {
+      if (c.metadata?.bw_key === input.key) {
+        found = c;
+        break;
+      }
+    }
+    if (found && found.metadata?.bw_sig === sig) return found.id;
+    if (found) {
+      const updated = await this.client.billingPortal.configurations.update(found.id, { features, metadata: { bw_key: input.key, bw_sig: sig } });
+      return updated.id;
+    }
+    const created = await this.client.billingPortal.configurations.create({ business_profile: { headline: input.headline }, features, metadata: { bw_key: input.key, bw_sig: sig } });
+    return created.id;
+  }
+
+  async createPortalSession(input: { customerId: string; configurationId: string; returnUrl: string }) {
+    const session = await this.client.billingPortal.sessions.create({ customer: input.customerId, configuration: input.configurationId, return_url: input.returnUrl });
+    return session.url;
   }
 
   verifyWebhook(rawBody: Buffer, signature: string) {

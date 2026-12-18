@@ -65,6 +65,37 @@ export function registerPayments(app: Application, service: () => PaymentService
     { tag: 'stripeWebhook', after: 'logger', before: 'bodyParser' },
   );
 
+  // GET <api>/membership/portal?token=…: the customer portal link the desk sends (no sign-in; the 7-day token is the
+  // key). Redirects to a fresh Stripe portal session, or shows a short message page.
+  const portalPath = `${apiBase}membership/portal`;
+  app.use(
+    async (ctx: any, next: any) => {
+      if (ctx.path !== portalPath) return next();
+      ctx.set('Cache-Control', 'no-store');
+      ctx.set('Referrer-Policy', 'no-referrer');
+      if (ctx.method !== 'GET') {
+        ctx.status = 405;
+        return;
+      }
+      let result: { url?: string; error?: string };
+      try {
+        result = await service().memberships.openPortal(String(ctx.query?.token || ''));
+      } catch (error: any) {
+        app.logger.warn('payments: customer portal failed', { error: error?.message });
+        result = { error: 'Online membership management is not available right now. Please try again later or contact the salon.' };
+      }
+      if (result.url) {
+        ctx.redirect(result.url);
+        return;
+      }
+      ctx.status = 200;
+      ctx.type = 'html';
+      const msg = String(result.error || 'This link is not valid.').replace(/[<>&"]/g, '');
+      ctx.body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BeautyWithin membership</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;color:#3a2a24;line-height:1.5"><h1 style="font-size:1.4rem">Membership</h1><p>${msg}</p></body></html>`;
+    },
+    { tag: 'membershipPortal', after: 'logger', before: 'bodyParser' },
+  );
+
   const values = (ctx: any) => ({ ...(ctx.action?.params || {}), ...(ctx.action?.params?.values || {}) });
   const run = (handler: (ctx: any) => Promise<any>) => async (ctx: any, next: any) => {
     try {
@@ -113,9 +144,10 @@ export function registerPayments(app: Application, service: () => PaymentService
       createLink: run((ctx) => s().memberships.createLink(ctx, values(ctx))),
       cancel: run((ctx) => s().memberships.setCancel(ctx, values(ctx), true)),
       resume: run((ctx) => s().memberships.setCancel(ctx, values(ctx), false)),
+      portalLink: run((ctx) => s().memberships.portalLink(ctx, values(ctx))),
     },
   });
-  app.acl.allow('membershipBilling', ['summary', 'createLink', 'cancel', 'resume'], 'loggedIn');
+  app.acl.allow('membershipBilling', ['summary', 'createLink', 'cancel', 'resume', 'portalLink'], 'loggedIn');
 
   // Package credits (customer profile, appointment panel, Payment Settings). Roles are checked in the service.
   app.resourceManager.define({

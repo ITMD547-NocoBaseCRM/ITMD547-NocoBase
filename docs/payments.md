@@ -227,8 +227,17 @@ Stripe retries, and the membership is cancelled after the last failed retry; mem
 - **Stripe Dashboard (sandbox, then live)**: Billing → Revenue recovery → Retries: keep Smart Retries, and set
   "If all retries for a payment fail" to **cancel the subscription**. Customer emails: turn on emails for failed
   payments (so the customer can update the card) and successful payments / receipts if wanted.
-- **Not built**: a public sign-up page, proration on plan changes (change = cancel + new link), pausing collection
-  on request, membership benefits usage tracking.
+- **Customer portal** (owner decisions): the desk's **Portal link** button (Receptionist, Manager, Admin; Stripe-billed
+  memberships only) makes a link valid for **7 days**; a new link replaces the old one, and only a SHA-256 hash of the
+  token is stored (`portalTokenHash`, `portalTokenExpiresAt`). `GET /api/membership/portal?token=…` needs no sign-in:
+  it checks the token, makes sure every active plan has a Stripe price, keeps one Stripe portal configuration
+  (`metadata.bw_key=bw-crm-portal-v1`) and redirects to a fresh Stripe portal session; an invalid, replaced or
+  expired link shows a short page asking for a new link. In the portal the member can update the card, see and
+  download receipts, cancel at the end of the paid month (no proration) and switch plans (Stripe's standard proration
+  on the next bill). Changing name or address is off. Stripe returns them to `/booking/paid?portal=1` ("All set").
+  A plan switch arrives as `customer.subscription.updated`; the CRM follows the subscription's price to the matching
+  plan and audits `membership_plan_changed`. No customer account is created.
+- **Not built**: a public sign-up page, pausing collection on request, membership benefits usage tracking.
 
 ### Package credits (`payments/packages.ts`)
 
@@ -494,7 +503,15 @@ All online appointment payment flows have now been executed live in Stripe test 
 - Failed monthly charge (Dec 17): Tasha's subscription was switched to Stripe's test card 4000 0000 0000 0341 (attaches, declines when charged) and a $49.00 invoice on her subscription was finalized and charged from the Workbench Shell (`invoice_items create`, `invoices create`, `invoices add_lines`, `finalize_invoice`, `pay`; the API 2026-11-18 needs `billing_cycle_anchor[type]=now` and resetting the anchor without prorations did not invoice). Stripe declined it at 6:02 p.m.; the webhooks arrived at once. Result: membership **paused**, billing status `past_due`, payment problem shown with the failure time; the customer profile says the last monthly payment failed and benefits are paused while Stripe retries; Admin got "Membership payment failed: Tasha Greene's Silver Glow payment of $49.00 failed…"; no payment was recorded. This test invoice was created by hand, so Stripe scheduled no retry and the notice says the membership will be cancelled; on a real renewal Stripe's retry schedule applies (Dashboard → Billing → Manage failed payments: retry, then cancel the subscription).
 - Recovery (Dec 17, 6:12 p.m.): the open invoice was paid with a working test Visa (`payment_methods attach pm_card_visa`, `invoices pay … payment_method=…`, and the subscription's default card set back). Result: one $49.00 membership payment recorded (Visa 4242, fee $1.72, receipt); the membership is **active** again, billing `active`, payment problem cleared, next charge still Jan 17, 2027. (Its note shows a one-day period because the test invoice was made by hand.)
 
+### Customer portal (December 17, 2026)
+
+- Panel: Tasha Greene's membership shows **Portal link**; it made a link valid until Dec 24, 6:28 p.m. with Copy.
+- Link: opened Stripe's portal without sign-in, showing Silver Glow $49.00 due Jan 17, 2027 with Visa 4242, Update plan, Cancel plan, change card and History; the plan list showed all three plans (Silver Glow, Gold Radiance $89, Platinum Retreat $149).
+- Switch: Silver Glow → Gold Radiance in the portal; the CRM membership changed to **Gold Radiance** (active, next charge Jan 17); switched back to Silver Glow and the CRM followed. No payment was recorded for either switch (prorations go on the next bill). The test left Stripe proration items on her Jan 17 bill (shown as $55.12, because the earlier hand-made test invoice moved her period end to Jan 14); remove the pending proration items in the Stripe Dashboard if wanted.
+- A made-up link shows "This link is not valid or was replaced by a newer one…"; the return page shows "All set".
+- Tests: 97 server tests and 9 panel tests pass.
+- Not tested live: cancelling from the portal (covered by the existing `customer.subscription.updated` handling).
+
 ## 9. Not built yet (next phases)
 
-- Customer Portal (skipped for now).
 - Tips and taxes (none are approved).

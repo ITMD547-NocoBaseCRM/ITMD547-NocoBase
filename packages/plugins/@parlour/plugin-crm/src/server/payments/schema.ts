@@ -56,6 +56,9 @@ const CUSTOMER_MEMBERSHIP_FIELDS: any[] = [
   { name: 'currentPeriodEnd', type: 'date', interface: 'datetime', uiSchema: { type: 'string', title: 'Paid until', 'x-component': 'DatePicker', 'x-component-props': { showTime: true } } },
   { name: 'cancelAtPeriodEnd', type: 'boolean', interface: 'checkbox', defaultValue: false, uiSchema: { type: 'boolean', title: 'Ends at period end', 'x-component': 'Checkbox' } },
   { name: 'lastPaymentFailedAt', type: 'date', interface: 'datetime', uiSchema: { type: 'string', title: 'Last failed payment', 'x-component': 'DatePicker', 'x-component-props': { showTime: true } } },
+  // Customer portal link from the desk: only a SHA-256 hash of the token is stored.
+  str('portalTokenHash', 'Portal link (hash)'),
+  { name: 'portalTokenExpiresAt', type: 'date', interface: 'datetime', uiSchema: { type: 'string', title: 'Portal link valid until', 'x-component': 'DatePicker', 'x-component-props': { showTime: true } } },
 ];
 // Package setup (packages.ts), on the existing package services.
 const PACKAGE_SERVICE_FIELDS: any[] = [

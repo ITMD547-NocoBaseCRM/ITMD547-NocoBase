@@ -38,6 +38,7 @@ export function PaidPage({ apiBase }: { apiBase: string }) {
   const ref = (params.get('ref') || '').toUpperCase().slice(0, 12);
   const cancelled = params.get('cancelled') === '1';
   const membership = params.get('membership') === '1';
+  const portal = params.get('portal') === '1';
   const { token, manageUrl } = useMemo(() => readToken(ref), [ref]);
   const headers = useMemo(() => (token ? { [TOKEN_HEADER]: token } : ({} as Record<string, string>)), [token]);
   const [status, setStatus] = useState<Status | null>(null);
@@ -112,7 +113,10 @@ export function PaidPage({ apiBase }: { apiBase: string }) {
   const receipt = p?.payments.find((x) => x.status === 'paid' && x.receiptUrl)?.receiptUrl || null;
 
   let body: React.ReactNode;
-  if (!token && membership) {
+  if (!token && portal) {
+    // Back from Stripe's customer portal (link sent by the salon).
+    body = <><h1 ref={heading} tabIndex={-1}>All set</h1><p className="bwb-lead">Any changes you made to your membership are saved with Stripe, and the salon sees them within a minute. To make more changes, open the link you received again while it is still valid.</p></>;
+  } else if (!token && membership) {
     // Membership sign-up links sent by the salon (Stripe subscription Checkout).
     body = cancelled ? (
       <><h1 ref={heading} tabIndex={-1}>Membership not set up</h1><p className="bwb-lead">Nothing was charged. You can go back to the link you received to try again.</p></>

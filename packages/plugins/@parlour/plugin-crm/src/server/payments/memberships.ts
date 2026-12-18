@@ -15,7 +15,7 @@
 // customer membership; the same refund flow as other card payments applies. Card data never reaches the CRM.
 
 import type { Application } from '@nocobase/server';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { formatCents, fromCents, toCents } from './money';
 import type { ProviderSubscription } from './provider';
 
@@ -38,6 +38,10 @@ export function membershipStatusFor(subStatus: string): 'active' | 'paused' | 'c
 }
 
 /** First charge date when a manual member switches: their paid-through renewal date, if it is far enough ahead. */
+export const PORTAL_PATH = '/api/membership/portal';
+export const PORTAL_DAYS = 7;
+export const portalHash = (token: string) => createHash('sha256').update(String(token)).digest('hex');
+
 export function trialEndFor(renewalDate: string | null | undefined, now = new Date()): Date | null {
   if (!renewalDate || !/^\d{4}-\d{2}-\d{2}$/.test(renewalDate)) return null;
   const end = new Date(`${renewalDate}T12:00:00Z`); // midday UTC: the same calendar day in Chicago
@@ -121,6 +125,55 @@ export class MembershipBilling {
       })),
       openLinks: links.map((a: any) => ({ id: String(a.id), plan: planName(a.membershipPlanId), amountCents: Number(a.amountCents), expiresAt: a.expiresAt, url: a.checkoutUrl })),
     };
+  }
+
+  // ---------- customer portal ----------
+
+  /**
+   * A 7-day link the desk sends to a member billed by Stripe. It opens Stripe's customer portal (update card,
+   * receipts, cancel at the end of the paid month, switch plans). Only a hash of the token is stored; a new link
+   * replaces the previous one. No customer account is created.
+   */
+  async portalLink(ctx: any, input: any) {
+    const actor = this.svc.actor(ctx);
+    this.svc.requireRole(actor, this.roles.desk);
+    if (!this.svc.provider()) throw this.fail('not_configured', 'Stripe is not configured.', 503);
+    const m = plain(await this.repo('customerMemberships').findOne({ filterByTk: input?.customerMembershipId }));
+    if (!m) throw this.fail('not_found', 'Membership not found.', 404);
+    if (m.billingMode !== 'stripe' || !m.providerCustomerId) throw this.fail('not_stripe', 'Only memberships billed automatically by Stripe have a customer portal.', 409);
+    if (m.status === 'cancelled' || m.status === 'expired') throw this.fail('ended', 'This membership has ended.', 409);
+    const token = randomBytes(24).toString('base64url');
+    const expiresAt = new Date(Date.now() + PORTAL_DAYS * 86400000);
+    await this.repo('customerMemberships').update({ filterByTk: m.id, values: { portalTokenHash: portalHash(token), portalTokenExpiresAt: expiresAt } });
+    await this.svc.audit('membership_portal_link', actor, {}, { customerMembershipId: String(m.id), expiresAt: expiresAt.toISOString() });
+    return { url: `${this.svc.config.publicBaseUrl}${PORTAL_PATH}?token=${token}`, expiresAt: expiresAt.toISOString() };
+  }
+
+  /** The public link: checks the token and returns a fresh Stripe portal session URL. */
+  async openPortal(token: string): Promise<{ url?: string; error?: string }> {
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ''))) return { error: 'This link is not valid.' };
+    const m = plain(await this.repo('customerMemberships').findOne({ filter: { portalTokenHash: portalHash(token) } }));
+    if (!m) return { error: 'This link is not valid or was replaced by a newer one. Please ask the salon for a new link.' };
+    if (!m.portalTokenExpiresAt || new Date(m.portalTokenExpiresAt).getTime() < Date.now()) return { error: 'This link has expired. Please ask the salon for a new link.' };
+    if (m.billingMode !== 'stripe' || !m.providerCustomerId) return { error: 'This membership is not billed online.' };
+    const provider = this.svc.provider();
+    if (!provider) return { error: 'Online membership management is not available right now.' };
+    // Every active plan the customer may switch to (each gets its Stripe price if it has none yet).
+    const currency = (await this.svc.settings()).currency;
+    const plans = [];
+    for (const plan of (await this.repo('memberships').find({ filter: { active: true } })).map(plain)) {
+      const amountCents = toCents(String(plan.monthlyPrice ?? 0));
+      if (amountCents <= 0) continue;
+      const { productId, priceId } = await provider.ensureMonthlyPrice({ planId: String(plan.id), name: `BeautyWithin ${plan.name}`, amountCents, currency, productId: plan.providerProductId, priceId: plan.providerPriceId });
+      if (productId !== plan.providerProductId || priceId !== plan.providerPriceId) {
+        await this.model('memberships').update({ providerProductId: productId, providerPriceId: priceId }, { where: { id: plan.id }, hooks: false });
+      }
+      plans.push({ productId, priceId });
+    }
+    const configurationId = await provider.ensurePortalConfiguration({ key: 'bw-crm-portal-v1', headline: 'Manage your BeautyWithin membership', plans });
+    const url = await provider.createPortalSession({ customerId: m.providerCustomerId, configurationId, returnUrl: `${this.svc.config.publicBaseUrl}/booking/paid?portal=1` });
+    await this.svc.audit('membership_portal_opened', null, {}, { customerMembershipId: String(m.id) });
+    return { url };
   }
 
   /** Stripe sign-up link for a plan (valid 24 h). Replaces this customer's older open links. */
@@ -281,6 +334,14 @@ export class MembershipBilling {
     };
     if (status === 'cancelled') values.endDate = salonDate(sub.endedAt || Math.floor(Date.now() / 1000));
     if (status === 'active') values.lastPaymentFailedAt = null;
+    // A plan switch (customer portal): follow the subscription's price to the CRM plan.
+    if (sub.priceId) {
+      const plan = plain(await this.repo('memberships').findOne({ filter: { providerPriceId: sub.priceId } }));
+      if (plan && String(plan.id) !== String(m.membershipId)) {
+        values.membershipId = plan.id;
+        await this.svc.audit('membership_plan_changed', null, {}, { customerMembershipId: String(m.id), fromPlanId: String(m.membershipId), toPlanId: String(plan.id), subscriptionId: sub.id });
+      }
+    }
     await this.repo('customerMemberships').update({ filterByTk: m.id, values });
     return { ...m, ...values };
   }

@@ -85,6 +85,8 @@ const stripe = {
   subs: {} as Record<string, any>,
   invoices: {} as Record<string, any>,
   ensureMonthlyPrice: vi.fn(async ({ planId, amountCents }: any) => ({ productId: `prod_${planId}`, priceId: `price_${planId}_${amountCents}` })),
+  ensurePortalConfiguration: vi.fn(async () => 'bpc_1'),
+  createPortalSession: vi.fn(async ({ customerId }: any) => `https://billing.stripe.com/p/session/test_${customerId}`),
   createSubscriptionCheckout: vi.fn(async (req: any) => ({ id: `cs_m_${req.metadata.attemptId}`, url: `https://checkout.stripe.com/c/pay/cs_m_${req.metadata.attemptId}`, expiresAt: null })),
   retrieveSubscription: vi.fn(async (id: string) => stripe.subs[id]),
   setCancelAtPeriodEnd: vi.fn(async (id: string, cancel: boolean) => ({ ...(stripe.subs[id] = { ...stripe.subs[id], cancelAtPeriodEnd: cancel }) })),
@@ -687,6 +689,42 @@ describe('memberships on Stripe Billing', () => {
     tables.customerMemberships = [];
   };
   const sub = (attemptId: string, over: any = {}) => ({ id: 'sub_1', status: 'active', cancelAtPeriodEnd: false, currentPeriodStart: PERIOD_START, currentPeriodEnd: PERIOD_END, customerId: 'cus_1', endedAt: null, priceId: 'price_1_4900', livemode: false, metadata: { attemptId, customerId: '7', membershipId: '1', purpose: 'membership_signup' }, ...over });
+
+  it('customer portal: the desk gets a 7-day link for a Stripe-billed member; the link opens a portal session; only a hash is stored', async () => {
+    const { svc } = makeService();
+    seed();
+    tables.memberships.push({ id: 3, name: 'Gold Radiance', monthlyPrice: 89, active: true });
+    tables.customerMemberships = [
+      { id: 31, customerId: 7, membershipId: 1, status: 'active', billingMode: 'stripe', providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_1' },
+      { id: 32, customerId: 7, membershipId: 1, status: 'active', billingMode: 'manual' },
+    ];
+    await expect(svc.memberships.portalLink(deskCtx('staff'), { customerMembershipId: 31 })).rejects.toMatchObject({ status: 403 });
+    await expect(svc.memberships.portalLink(deskCtx('receptionist'), { customerMembershipId: 32 })).rejects.toMatchObject({ code: 'not_stripe' });
+    const link = await svc.memberships.portalLink(deskCtx('receptionist'), { customerMembershipId: 31 });
+    const token = new URL(link.url).searchParams.get('token')!;
+    expect(link.url).toMatch(/\/api\/membership\/portal\?token=[A-Za-z0-9_-]{32}$/);
+    expect(Math.round((Date.parse(link.expiresAt) - Date.now()) / 86400000)).toBe(7);
+    expect(JSON.stringify(tables.customerMemberships)).not.toContain(token);
+    expect(await svc.memberships.openPortal(token)).toEqual({ url: 'https://billing.stripe.com/p/session/test_cus_1' });
+    expect(stripe.ensurePortalConfiguration).toHaveBeenLastCalledWith(expect.objectContaining({ plans: [{ productId: 'prod_1', priceId: 'price_1_4900' }, { productId: 'prod_3', priceId: 'price_3_8900' }] }));
+    expect(stripe.createPortalSession).toHaveBeenLastCalledWith(expect.objectContaining({ customerId: 'cus_1', returnUrl: expect.stringMatching(/\/booking\/paid\?portal=1$/) }));
+    // a new link replaces the old one; expired and invalid links are refused
+    const newer = new URL((await svc.memberships.portalLink(deskCtx('manager'), { customerMembershipId: 31 })).url).searchParams.get('token')!;
+    expect((await svc.memberships.openPortal(token)).error).toMatch(/replaced/);
+    tables.customerMemberships[0].portalTokenExpiresAt = new Date(Date.now() - 1000);
+    expect((await svc.memberships.openPortal(newer)).error).toMatch(/expired/);
+    expect((await svc.memberships.openPortal('x')).error).toMatch(/not valid/);
+  });
+
+  it('a plan switched in the portal is followed in the CRM', async () => {
+    const { svc } = makeService();
+    seed();
+    tables.memberships.push({ id: 3, name: 'Gold Radiance', monthlyPrice: 89, active: true, providerPriceId: 'price_3_8900' });
+    tables.customerMemberships = [{ id: 31, customerId: 7, membershipId: 1, status: 'active', billingMode: 'stripe', providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_1' }];
+    stripe.subs.sub_1 = sub('1', { priceId: 'price_3_8900' });
+    await svc.handleWebhook(event('evt_sw1', 'customer.subscription.updated', { id: 'sub_1' }), 'good');
+    expect(tables.customerMemberships[0]).toMatchObject({ membershipId: 3, status: 'active' });
+  });
 
   it('desk creates a Stripe link for an active plan; Staff cannot; inactive plans and double billing are refused', async () => {
     const { svc } = makeService();

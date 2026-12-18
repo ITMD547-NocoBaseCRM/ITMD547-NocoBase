@@ -1,4 +1,4 @@
-// BW-MEMBERSHIP billing-panel v1 – "Membership billing" in the customer profile (Receptionist, Manager, Admin).
+// BW-MEMBERSHIP billing-panel v2 – "Membership billing" in the customer profile (Receptionist, Manager, Admin).
 //
 // Runs in NocoBase's JS block runtime. Everything goes through membershipBilling:* (@parlour/plugin-crm), which
 // checks the role on the server; for Staff the summary is refused and the panel renders nothing. Card details are
@@ -7,6 +7,8 @@
 // Owner rules: the desk sends a Stripe link; the customer agrees to monthly billing on Stripe's page; cancelling
 // stops future charges and benefits continue to the end of the paid month (no refund); a failed charge pauses the
 // membership while Stripe retries; members set up by hand stay manual unless staff send them a link.
+// "Portal link" (v2): a 7-day link to Stripe's customer portal, where the member updates the card, downloads
+// receipts, cancels at the end of the paid month or switches plans (Stripe's standard proration on the next bill).
 
 const { React } = ctx.libs;
 const { Alert, Button, Empty, Input, Modal, Popconfirm, Select, Space, Spin, Tag, Typography, message } = ctx.libs.antd;
@@ -77,7 +79,41 @@ function LinkDialog({ link, onClose }) {
   );
 }
 
-function MembershipRow({ m, busy, onCancel, onResume }) {
+function PortalDialog({ portal, onClose }) {
+  return h(
+    Modal,
+    { open: !!portal, title: 'Customer portal link', onCancel: onClose, footer: h(Button, { onClick: onClose }, 'Done'), destroyOnClose: true },
+    portal
+      ? h(
+          'div',
+          null,
+          h(
+            Typography.Paragraph,
+            null,
+            `On Stripe's page the member can update their card, download receipts, cancel at the end of the paid month or switch plans. Valid until ${new Date(portal.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}; a new link replaces this one. Send it only to the member (text or email): anyone with the link can manage this membership.`,
+          ),
+          h(Input.TextArea, { readOnly: true, value: portal.url, autoSize: true, 'aria-label': 'Customer portal link URL', onFocus: (e) => e.target.select() }),
+          h(
+            Button,
+            {
+              style: { marginTop: 8 },
+              onClick: async () => {
+                try {
+                  await navigator.clipboard.writeText(portal.url);
+                  message.success('Link copied.');
+                } catch (e) {
+                  message.info('Select the link and copy it.');
+                }
+              },
+            },
+            'Copy link',
+          ),
+        )
+      : null,
+  );
+}
+
+function MembershipRow({ m, busy, onCancel, onResume, onPortal }) {
   const tag = STATUS_TAG[m.status] || ['default', m.status];
   const stripe = m.billing === 'stripe';
   const live = m.status === 'active' || m.status === 'paused';
@@ -117,6 +153,7 @@ function MembershipRow({ m, busy, onCancel, onResume }) {
                 },
                 h(Button, { size: 'small', danger: true, loading: busy === `cancel-${m.id}` }, 'Cancel at end of month'),
               ),
+          h(Button, { size: 'small', loading: busy === `portal-${m.id}`, onClick: () => onPortal(m) }, 'Portal link'),
         )
       : null,
   );
@@ -127,6 +164,7 @@ function Panel({ customerId }) {
   const [planId, setPlanId] = useState(null);
   const [busy, setBusy] = useState('');
   const [link, setLink] = useState(null);
+  const [portal, setPortal] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -226,12 +264,14 @@ function Panel({ customerId }) {
               busy,
               onCancel: (row) => act(`cancel-${row.id}`, 'cancel', { customerMembershipId: row.id }, (out) => message.success(out.endsOn ? `Cancelled. Benefits continue until ${day(out.endsOn)}.` : 'Cancelled at the end of the paid month.')),
               onResume: (row) => act(`resume-${row.id}`, 'resume', { customerMembershipId: row.id }, () => message.success('The membership continues; monthly billing goes on.')),
+              onPortal: (row) => act(`portal-${row.id}`, 'portalLink', { customerMembershipId: row.id }, (out) => setPortal(out)),
             }),
           ),
         )
       : h(Empty, { image: Empty.PRESENTED_IMAGE_SIMPLE, description: 'No membership yet' }),
     start,
     h(LinkDialog, { link, onClose: () => setLink(null) }),
+    h(PortalDialog, { portal, onClose: () => setPortal(null) }),
   );
 }
 
