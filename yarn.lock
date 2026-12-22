@@ -23522,6 +23522,11 @@ strip-literal@^2.0.0:
   dependencies:
     js-tokens "^9.0.1"
 
+stripe@23.3.0:
+  version "23.3.0"
+  resolved "https://registry.yarnpkg.com/stripe/-/stripe-23.3.0.tgz#f752bd6a37dcd54050bae7b2bbd56329178917e4"
+  integrity sha512-bRi5Ow6G0/d+S+lOhlLnpMUqg5j0ZmW/64/GO+Y37VuJghaRctpF0ypnUcC9WKlFczzyFOgZImZsEfR6PPXG6w==
+
 striptags@^3.1.1:
   version "3.2.0"
   resolved "https://registry.yarnpkg.com/striptags/-/striptags-3.2.0.tgz#cc74a137db2de8b0b9a370006334161f7dd67052"

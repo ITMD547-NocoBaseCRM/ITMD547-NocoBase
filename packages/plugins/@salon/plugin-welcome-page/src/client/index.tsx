@@ -20,6 +20,12 @@ export class PluginWelcomePageClient extends Plugin {
       skipAuthCheck: true,
       componentLoader: () => import('./BookingRouteV1'),
     } as any);
+    this.app.router.add('online-booking-paid', {
+      // Return page after Stripe Checkout (public; reads the booking with the token kept in this tab).
+      path: '/booking/paid',
+      skipAuthCheck: true,
+      componentLoader: () => import('./PaidRouteV1'),
+    } as any);
     this.app.router.add('online-booking-manage', {
       path: '/booking/manage',
       skipAuthCheck: true,

@@ -1,9 +1,29 @@
 import PluginNotificationManagerServer from '@nocobase/plugin-notification-manager';
 import type { Application } from '@nocobase/server';
 import {
-  CONSENT_KEYS, ConsentKey, Enums, bookingPrice, consentChanges, generateCode, generateReference, generateToken, hashSecret,
-  isValidEmail, isValidIdempotencyKey, isWellFormedToken, normalizeEmail, onlineAvailability, parseCustomerInput,
-  phoneKey, priceSummary, profileUpdates, sameHash, technicianName,
+  CONSENT_KEYS,
+  ConsentKey,
+  Enums,
+  bookingPrice,
+  consentChanges,
+  generateCode,
+  generateReference,
+  generateToken,
+  hashSecret,
+  isValidEmail,
+  isValidIdempotencyKey,
+  isWellFormedToken,
+  normalizeEmail,
+  onlineAvailability,
+  parseCustomerInput,
+  phoneKey,
+  priceSummary,
+  profileUpdates,
+  sameHash,
+  technicianName,
+  sealSecret,
+  openSecret,
+  totalCents,
 } from './core';
 import { LOOKUP_REPLY, contactMatches, normalizeReference, parseContact } from './lookup';
 import { BookingMailer } from './mailer';
@@ -61,6 +81,19 @@ export class BookingService {
 
   private get secret() {
     return process.env.APP_KEY || undefined;
+  }
+
+  /** The CRM's payment service (plugin-crm), or null when payments aren't available. */
+  private payments(): any {
+    return (this.app as any).bwPayments || null;
+  }
+
+  /** Payment options for a selection, computed on the server from the catalog prices. */
+  private async paymentQuote(selection: any) {
+    const svc = this.payments();
+    const cents = totalCents(selection.lines);
+    if (!svc) return { online: false, options: [{ key: 'studio', label: cents === 0 ? 'Nothing to pay' : 'Pay at the studio', dueTodayCents: 0, remainingCents: cents ?? 0 }], policyText: '', currency: 'usd', priceUnknown: cents === null };
+    return svc.quote(cents);
   }
 
   private availability(transaction?: any): any {
@@ -270,6 +303,7 @@ export class BookingService {
       includedCount: selection.includedCount,
       technicians: staff.map((s: any) => ({ id: this.techKey(s.id), name: technicianName(s) })),
       combinable: staff.length > 0,
+      payment: await this.paymentQuote(selection),
       message: staff.length
         ? null
         : selection.ids.length > 1
@@ -392,7 +426,7 @@ export class BookingService {
     // Bots: a hidden field people never fill in.
     if (p.website) throw new BookingError('request', NOT_AVAILABLE, 400);
     const existing = plain(await this.repo('onlineBookings').findOne({ filter: { idempotencyKey: p.idempotencyKey } }));
-    if (existing) return this.confirmation(existing, null, true);
+    if (existing) return this.replay(existing);
 
     const session = await this.requireSession(p.sessionToken);
     const { rules, today } = await this.businessToday();
@@ -427,6 +461,12 @@ export class BookingService {
     if (customer?.status === 'blocked') throw new BookingError('unavailable', NOT_AVAILABLE, 409);
 
     const selection = await this.selectedServices(p.serviceIds, match === 'verified' ? String(customer.id) : null);
+    // Payment choice: only an option the current policy offers for this (server-computed) total.
+    const paymentOption = ['full', 'deposit', 'studio'].includes(p.paymentOption) ? p.paymentOption : 'studio';
+    const quote = await this.paymentQuote(selection);
+    const chosen = quote.options.find((o: any) => o.key === paymentOption);
+    if (!chosen) throw new BookingError('payment_option', 'That payment option is not available. Please choose another.', 409);
+    const payOnline = paymentOption !== 'studio' && chosen.dueTodayCents > 0;
     const startTime = new Date(String(p.startTime || ''));
     if (Number.isNaN(startTime.getTime())) throw new BookingError('time', 'Choose an appointment time.');
     let candidates = await this.staffFor(selection.ids, p.technicianId);
@@ -445,7 +485,12 @@ export class BookingService {
     let lastError: unknown = null;
     for (const staff of candidates) {
       try {
-        const result = await this.createBooking({ p, parsed, session, customer, match, selection, staff, startTime, notes, rules });
+        const result = await this.createBooking({ p, parsed, session, customer, match, selection, staff, startTime, notes, rules, payOnline });
+        if (payOnline) {
+          // The appointment is held for the customer while they pay; confirmation and reminders follow the payment.
+          const payment = await this.startBookingCheckout(result.bookingId, paymentOption, p.idempotencyKey);
+          return { ...result.response, awaitingPayment: true, payment };
+        }
         this.afterBooking(result.bookingId, result.manageToken).catch((error) => this.app.logger.warn('online-booking: follow-up failed', { error: error instanceof Error ? error.message : 'unknown error' }));
         return result.response;
       } catch (error: any) {
@@ -465,7 +510,7 @@ export class BookingService {
   }
 
   private async createBooking(ctx: any) {
-    const { p, parsed, customer, match, selection, staff, startTime, notes, rules } = ctx;
+    const { p, parsed, customer, match, selection, staff, startTime, notes, rules, payOnline } = ctx;
     const reference = await this.uniqueReference();
     const manageToken = generateToken();
     const transaction = await this.db.sequelize.transaction();
@@ -522,7 +567,9 @@ export class BookingService {
           reference, idempotencyKey: p.idempotencyKey, appointmentId, customerId, staffId: staff.id, customerMatch: match,
           submittedDetails, manageTokenHash: hashSecret(manageToken, this.secret),
           manageTokenExpiresAt: new Date(slot.endTime.getTime() + 30 * 24 * 3600 * 1000),
-          status: 'booked', policyAcknowledged: p.policyAccepted === true,
+          status: payOnline ? 'awaiting_payment' : 'booked', policyAcknowledged: p.policyAccepted === true,
+          // Pay-online bookings: the management token is kept encrypted until the confirmation email is sent.
+          pendingManageToken: payOnline ? sealSecret(manageToken, this.secret) : null,
         },
         transaction,
       });
@@ -535,7 +582,7 @@ export class BookingService {
       const wantsReminders = match === 'email_match'
         ? customer.emailTransactionalOptIn === true
         : parsed.consents.emailTransactionalOptIn !== undefined ? parsed.consents.emailTransactionalOptIn === true : (consentTarget || {}).emailTransactionalOptIn === true;
-      if (wantsReminders) await this.scheduleReminders(appointmentId, customerId, slot.startTime, transaction);
+      if (wantsReminders && !payOnline) await this.scheduleReminders(appointmentId, customerId, slot.startTime, transaction);
 
       await transaction.commit();
       // An unverified visitor who typed an existing customer's email sees only what they typed, and gets no
@@ -561,6 +608,120 @@ export class BookingService {
       if (when.getTime() <= Date.now() + 60 * 1000) continue;
       await this.repo('appointmentReminders').create({ values: { appointmentId, customerId, intervalKey: key, scheduledFor: when, status: 'pending' }, transaction });
     }
+  }
+
+  // ------------------------------------------------------------------ online payment (plugin-crm payment service)
+
+  private async replay(existing: any) {
+    const base = await this.confirmation(existing, null, true);
+    if (existing.status !== 'awaiting_payment') return base;
+    const attempt = plain(await this.repo('paymentAttempts').findOne({ filter: { onlineBookingId: existing.id, status: 'open' }, sort: ['-createdAt'] }));
+    return { ...base, awaitingPayment: true, payment: attempt ? { checkoutUrl: attempt.checkoutUrl, amountCents: Number(attempt.amountCents), expiresAt: attempt.expiresAt } : null };
+  }
+
+  /** Starts Stripe Checkout for a held booking; on failure the hold is released and nothing is booked. */
+  private async startBookingCheckout(bookingId: any, option: 'full' | 'deposit', idempotencyKey: string) {
+    const svc = this.payments();
+    const booking = plain(await this.repo('onlineBookings').findOne({ filterByTk: bookingId }));
+    try {
+      if (!svc) throw new BookingError('payment_unavailable', 'Online payment is not available right now. Please choose to pay at the studio.', 409);
+      // Recomputed from the appointment's own price snapshots (the authoritative total).
+      const total = await svc.appointmentTotalCents(booking.appointmentId);
+      const quote = await svc.quote(total);
+      const chosen = quote.options.find((o: any) => o.key === option);
+      if (!chosen || chosen.dueTodayCents <= 0) throw new BookingError('payment_option', 'That payment option is not available. Please choose another.', 409);
+      const customer = plain(await this.repo('customers').findOne({ filterByTk: booking.customerId, fields: ['email'] }));
+      const checkout = await svc.startCheckout({
+        appointmentId: booking.appointmentId, customerId: booking.customerId, onlineBookingId: booking.id,
+        purpose: option === 'full' ? 'appointment_full' : 'appointment_deposit', source: 'online_booking', amountCents: chosen.dueTodayCents, holdsAppointment: true,
+        description: `${option === 'deposit' ? 'Deposit – ' : ''}BeautyWithin appointment ${booking.reference}`, customerEmail: customer?.email || null,
+        successPath: `/booking/paid?ref=${encodeURIComponent(booking.reference)}`, cancelPath: `/booking/paid?ref=${encodeURIComponent(booking.reference)}&cancelled=1`,
+        idempotencyKey: `booking-${idempotencyKey}`,
+      });
+      return { checkoutUrl: checkout.url, amountCents: chosen.dueTodayCents, remainingCents: chosen.remainingCents, expiresAt: checkout.expiresAt, option };
+    } catch (error: any) {
+      // Release the hold: the time is not booked without payment.
+      const transaction: any = await this.db.sequelize.transaction();
+      try {
+        transaction.__bwAppointmentChange = { source: 'online_payment', actorLabel: 'Online payment', reason: 'Online payment could not be started' };
+        await this.repo('appointments').update({ filterByTk: booking.appointmentId, values: { status: 'cancelled' }, transaction });
+        await this.db.getModel('onlineBookings').update({ status: 'payment_failed' }, { where: { id: booking.id }, transaction });
+        await transaction.commit();
+      } catch {
+        await transaction.rollback();
+      }
+      throw error instanceof BookingError ? error : new BookingError('payment_unavailable', error?.message || 'We could not start the online payment. Your time was not booked; please try again or choose to pay at the studio.', 502);
+    }
+  }
+
+  /** Payment confirmed (verified by the payment service): reminders, confirmation email and staff notices. */
+  async onPaymentConfirmed(onlineBookingId: any) {
+    const booking = plain(await this.repo('onlineBookings').findOne({ filterByTk: onlineBookingId }));
+    if (!booking) return;
+    const token = openSecret(booking.pendingManageToken, this.secret);
+    const appointment = plain(await this.repo('appointments').findOne({ filterByTk: booking.appointmentId, fields: ['id', 'startTime', 'status'] }));
+    const customer = plain(await this.repo('customers').findOne({ filterByTk: booking.customerId, fields: ['id', 'emailTransactionalOptIn'] }));
+    if (appointment && appointment.status !== 'cancelled' && customer?.emailTransactionalOptIn === true) {
+      await this.scheduleReminders(appointment.id, customer.id, new Date(appointment.startTime), undefined);
+    }
+    await this.afterBooking(booking.id, token || '');
+    await this.db.getModel('onlineBookings').update({ pendingManageToken: null }, { where: { id: booking.id } });
+  }
+
+  /** What the customer may see about their booking's payments (their own booking only). */
+  private async publicPayment(booking: any) {
+    const svc = this.payments();
+    if (!svc || !booking.appointmentId) return null;
+    try {
+      const { summary, rows, totalKnown } = await svc.appointmentSummary(booking.appointmentId);
+      const attempt = plain(await this.repo('paymentAttempts').findOne({ filter: { onlineBookingId: booking.id }, sort: ['-createdAt'] }));
+      return {
+        totalKnown, ...summary,
+        payments: rows.filter((r: any) => r.status === 'paid' || r.status === 'refunded').map((r: any) => ({
+          amount: Number(r.amount), status: r.status, at: r.paymentDate || r.createdAt, method: r.paymentMethod === 'onlineCard' ? 'Card (online)' : r.paymentMethod === 'cash' ? 'Cash' : 'Payment', receiptUrl: r.receiptUrl || null,
+        })),
+        attempt: attempt ? { status: attempt.status, amountCents: Number(attempt.amountCents), expiresAt: attempt.expiresAt, exception: attempt.status === 'exception' } : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Booking-page payment status (after returning from Stripe, or on the manage page). Read only. */
+  async paymentStatus(token: unknown) {
+    const booking = await this.bookingByToken(token);
+    const detail = await this.bookingDetail(booking);
+    return { reference: booking.reference, bookingStatus: booking.status, appointmentStatus: detail.status, startTime: detail.startTime, timeZone: detail.timeZone, payment: await this.publicPayment(booking) };
+  }
+
+  /** Back to the open Stripe page while the hold is still valid. */
+  async retryPayment(token: unknown) {
+    const booking = await this.bookingByToken(token);
+    if (booking.status !== 'awaiting_payment') throw new BookingError('not_awaiting', 'This booking is not waiting for a payment.', 409);
+    const attempt = plain(await this.repo('paymentAttempts').findOne({ filter: { onlineBookingId: booking.id, status: 'open' }, sort: ['-createdAt'] }));
+    if (!attempt?.checkoutUrl || new Date(attempt.expiresAt).getTime() <= Date.now()) {
+      throw new BookingError('expired', 'The time held for your payment has ended. Please book again.', 409);
+    }
+    return { checkoutUrl: attempt.checkoutUrl, expiresAt: attempt.expiresAt };
+  }
+
+  /** Switch a held booking to "pay at the studio" (when the policy allows it). */
+  async payAtStudio(token: unknown) {
+    const booking = await this.bookingByToken(token);
+    if (booking.status !== 'awaiting_payment') return this.paymentStatus(token);
+    const svc = this.payments();
+    const settings = svc ? await svc.settings() : null;
+    if (!settings?.allowPayAtStudio) throw new BookingError('payment_option', 'Paying at the studio is not available for this booking.', 409);
+    const attempts = (await this.repo('paymentAttempts').find({ filter: { onlineBookingId: booking.id, status: { $in: ['created', 'open'] } } })).map(plain);
+    for (const a of attempts) await svc.cancelAttempt(a, 'customer chose to pay at the studio');
+    const fresh = plain(await this.repo('onlineBookings').findOne({ filterByTk: booking.id }));
+    const appointment = plain(await this.repo('appointments').findOne({ filterByTk: booking.appointmentId, fields: ['status'] }));
+    if (fresh.status === 'awaiting_payment') {
+      if (!appointment || appointment.status === 'cancelled') throw new BookingError('expired', 'The time held for your booking has ended. Please book again.', 409);
+      const [won] = await this.db.getModel('onlineBookings').update({ status: 'booked' }, { where: { id: booking.id, status: 'awaiting_payment' } });
+      if (won) await this.onPaymentConfirmed(booking.id);
+    }
+    return this.paymentStatus(token);
   }
 
   private async uniqueReference() {
@@ -713,27 +874,30 @@ export class BookingService {
     try {
       // The same management link as on the confirmation screen (the token is only held in memory; the database has its hash).
       const manageUrl = `${this.baseUrl()}/booking/manage#t=${manageToken}`;
-      const mail = this.confirmationEmail(detail, customer.firstName, manageUrl, options, when);
+      const mail = this.confirmationEmail(detail, customer.firstName, manageUrl, options, when, await this.publicPayment(booking));
       await this.mailer.send({ to: to as string, ...mail, messageId: `<${detail.reference}@online-booking>`, entityRef: detail.reference, attachments: [{ filename: 'appointment.ics', content: this.ics(detail, options), contentType: 'text/calendar' }] });
     } catch (error) {
       await model.update({ confirmationError: error instanceof Error ? error.message.slice(0, 500) : 'Email failed' }, { where: { id: booking.id } });
     }
   }
 
-  private confirmationEmail(detail: any, firstName: string, manageUrl: string, options: OnlineOptions, when: string) {
+  private confirmationEmail(detail: any, firstName: string, manageUrl: string, options: OnlineOptions, when: string, pay?: any) {
+    const payNote = pay && pay.netCents > 0
+      ? `Paid online: ${money(pay.netCents / 100)}. ${pay.outstandingCents > 0 ? `Remaining balance, payable at the salon: ${money(pay.outstandingCents / 100)}.` : 'Paid in full.'}`
+      : 'Prices are estimates; payment is taken at the salon.';
     const rows = detail.services.map((s: any) => `${s.name} — ${s.durationMinutes} min — ${s.included ? 'Included in membership' : s.price === null ? 'Price on request' : money(s.price)}${s.packageSessions ? ` (package of ${s.packageSessions} sessions; this is session 1)` : ''}`);
     const total = `${money(detail.estimatedTotal)}${detail.includedCount ? ` + ${detail.includedCount} membership-included service(s)` : ''}`;
     const contact = [options.businessPhone, options.businessEmail, options.businessAddress].filter(Boolean).join(' · ');
     const text = [
       `Hi ${firstName || 'there'},`, '', `Your appointment is booked. Reference: ${detail.reference}`, '',
       `When: ${when}`, `Technician: ${detail.technician || 'To be assigned'}`, `Duration: ${detail.durationMinutes} minutes`, '', ...rows, `Estimated total: ${total}`, '',
-      'Prices are estimates; payment is taken at the salon.', '', `View your booking or ask to cancel or reschedule: ${manageUrl}`,
+      payNote, '', `View your booking or ask to cancel or reschedule: ${manageUrl}`,
       ...(options.policyText ? ['', options.policyText] : []), ...(contact ? ['', contact] : []), '', options.businessName,
     ].join('\n');
     const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#2b1d1a;max-width:560px">
 <p>Hi ${escapeHtml(firstName || 'there')},</p><p>Your appointment is booked. Reference: <strong>${escapeHtml(detail.reference)}</strong></p>
 <p><strong>When:</strong> ${escapeHtml(when)}<br><strong>Technician:</strong> ${escapeHtml(detail.technician || 'To be assigned')}<br><strong>Duration:</strong> ${detail.durationMinutes} minutes</p>
-<ul>${rows.map((r: string) => `<li>${escapeHtml(r)}</li>`).join('')}</ul><p><strong>Estimated total:</strong> ${escapeHtml(total)}<br><small>Prices are estimates; payment is taken at the salon.</small></p>
+<ul>${rows.map((r: string) => `<li>${escapeHtml(r)}</li>`).join('')}</ul><p><strong>Estimated total:</strong> ${escapeHtml(total)}<br><small>${escapeHtml(payNote)}</small></p>
 <p><a href="${escapeHtml(manageUrl)}" style="background:#8a4b3c;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">View your booking</a></p>
 ${options.policyText ? `<p style="font-size:13px;color:#5c4a45">${escapeHtml(options.policyText)}</p>` : ''}${contact ? `<p style="font-size:13px">${escapeHtml(contact)}</p>` : ''}<p>${escapeHtml(options.businessName)}</p></div>`;
     return { subject: `Your ${options.businessName} appointment is booked (${detail.reference})`, text, html };
@@ -838,7 +1002,7 @@ ${options.policyText ? `<p style="font-size:13px;color:#5c4a45">${escapeHtml(opt
     const booking = await this.bookingByToken(token);
     const detail = await this.bookingDetail(booking);
     const w = await this.changeWindow(detail);
-    return { ...detail, canCancel: w.open, canReschedule: w.open, cutoffHours: w.cutoff, mustCall: w.active && w.upcoming && !w.open };
+    return { ...detail, canCancel: w.open, canReschedule: w.open, cutoffHours: w.cutoff, mustCall: w.active && w.upcoming && !w.open, bookingStatus: booking.status, payment: await this.publicPayment(booking) };
   }
 
   /** Cancel from the management link. Idempotent: a second request for a cancelled appointment changes nothing. */
